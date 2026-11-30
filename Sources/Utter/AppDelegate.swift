@@ -684,7 +684,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             })
         }
         if menuBarIconHidden {
-            problems.append(.init(id: "icon", text: "Your menu bar is full, so my icon is hidden. Hold ⌘ and drag an icon you don’t need off the bar; I’m quickest to reach from there.",
+            problems.append(.init(id: "icon", text: "Your menu bar is full, so the Speech Key icon is hidden. Hold ⌘ and drag an icon you don’t need off the bar; Speech Key is quickest to reach from there.",
                                   button: "Menu Bar Settings") {
                 NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.ControlCenter-Settings.extension")!)
             })

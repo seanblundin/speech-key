@@ -86,7 +86,7 @@ struct SetupView: View {
                     Label("Hold fn to talk, let go to paste", systemImage: "keyboard")
                     Label("Double-tap fn for hands-free, tap fn to finish", systemImage: "hand.raised")
                     Label("Esc cancels", systemImage: "escape")
-                    Label(model.iconHidden ? "Your menu bar is full, so my icon is hidden. Hold ⌘ and drag one off to make room."
+                    Label(model.iconHidden ? "Your menu bar is full, so the Speech Key icon is hidden. Hold ⌘ and drag one off to make room."
                                            : "History and settings are under this icon in your menu bar",
                           systemImage: "waveform")
                         .foregroundStyle(model.iconHidden ? Color.orange : Color.secondary)
