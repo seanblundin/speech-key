@@ -45,6 +45,10 @@ public actor SpeakerSplitter {
 
     private var printer: DiarizerManager?
 
+    /// Lets go of the models until they are next needed (after a meeting, or once the user's voice
+    /// has been learned), so they don't sit in memory all day.
+    public func rest() { manager = nil; printer = nil }
+
     /// The fingerprint of whoever is speaking in a short stretch of 16 kHz mono audio (up to 10 s),
     /// assuming it is one person.
     public func fingerprint(_ samples: [Float]) async throws -> [Float] {

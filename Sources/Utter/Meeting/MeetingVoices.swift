@@ -294,6 +294,7 @@ enum VoicePrint {
             UtterLog.write(made ? "voiceprint made from \(clips.count) dictations as they happened"
                                 : "voiceprint: the last \(clips.count) dictations weren't clearly one voice; starting over")
             clips = []
+            await SpeakerSplitter.shared.rest()
         }
     }
 

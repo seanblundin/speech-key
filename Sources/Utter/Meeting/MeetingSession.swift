@@ -237,6 +237,7 @@ final class MeetingSession {
                     for tape in tapes.values { tape.close(keep: AudioKeep.limit > 0) }
                     self.tapes = [:]
                     MeetingVoices.pruneTapes(in: self.folder.deletingLastPathComponent())
+                    Task { await SpeakerSplitter.shared.rest() }
                 }
             }
             // Only streams with enough on tape; a call that never made a sound has nothing to split.
