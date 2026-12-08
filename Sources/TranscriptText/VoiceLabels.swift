@@ -35,6 +35,18 @@ public enum VoiceLabels {
     /// plain label. A wrong name misleads whoever reads the transcript; no name doesn't.
     public static let unheardLimit = 0.2
 
+    /// Voices that said almost nothing: under this share of the words in their stream. They keep
+    /// the stream's plain label instead of a name. On the first real call with labels (2026-11-30,
+    /// one other person, 29 minutes) the splitter turned two stray seconds into a "Speaker 2" with
+    /// six words, so a one-on-one call read like three people; without it the call is one voice
+    /// again and stays "Them", exactly as it read before voices were told apart.
+    public static let strayShare = 0.02
+    public static func strays(words: [String: Int]) -> Set<String> {
+        let all = words.values.reduce(0, +)
+        guard words.count > 1, all > 0 else { return [] }
+        return Set(words.filter { Double($0.value) < strayShare * Double(all) }.keys)
+    }
+
     /// The fallback when the voices in a room can't be told apart: which lines are clearly the
     /// user's own. `scores` is each line's own fingerprint against the user's voice.
     ///
@@ -90,7 +102,8 @@ public enum VoiceLabels {
     /// voices via computer audio, many via in person"). `voices` are in the order they first spoke.
     ///
     /// - **Me** is the mic voice that clearly matches `mine`, the user's own fingerprint. With no
-    ///   fingerprint, a mic with a single voice is the user.
+    ///   fingerprint, a mic with a single voice of its own (not counting the call coming back
+    ///   through the speakers) is the user.
     /// - A call with a single voice stays **Them**.
     /// - Everyone else is **Speaker 1, 2…** in the order they first spoke, whichever stream they
     ///   are on. A voice keeps its number from one snapshot to the next (`previous`: names already
@@ -100,23 +113,29 @@ public enum VoiceLabels {
         var names: [String: String] = [:]
         let mic = voices.filter(\.onMic), call = voices.filter { !$0.onMic }
 
+        // A mic voice that is really a call voice coming out of the speakers.
+        func echoSource(_ v: Voice) -> String? {
+            guard let p = v.print else { return nil }
+            let best = call.compactMap { c in c.print.map { (c.id, similarity(p, $0)) } }.max { $0.1 < $1.1 }
+            return best.flatMap { $0.1 >= sameVoiceAtLeast ? $0.0 : nil }
+        }
         if let mine {
             let scored = mic.compactMap { v in v.print.map { (v.id, similarity($0, mine)) } }.sorted { $0.1 > $1.1 }
             if let best = scored.first, best.1 >= mineAtLeast, scored.count < 2 || best.1 - scored[1].1 >= mineMargin {
                 names[best.0] = me
             }
-        } else if mic.count == 1 {
-            names[mic[0].id] = me
+        } else {
+            // No fingerprint yet (a new user's first meetings): the one mic voice that isn't the call
+            // coming back through the speakers is the user. Without this, a first call on laptop
+            // speakers named the user "Speaker 1" (measured 2026-12-08).
+            let own = mic.filter { echoSource($0) == nil }
+            if own.count == 1 { names[own[0].id] = me }
         }
         if call.count == 1 { names[call[0].id] = them }
 
-        // A mic voice that is really a call voice coming out of the speakers takes that voice's name.
+        // An echo takes the name of the call voice it is.
         var echoOf: [String: String] = [:]
-        for v in mic where names[v.id] == nil {
-            guard let p = v.print else { continue }
-            let best = call.compactMap { c in c.print.map { (c.id, similarity(p, $0)) } }.max { $0.1 < $1.1 }
-            if let best, best.1 >= sameVoiceAtLeast { echoOf[v.id] = best.0 }
-        }
+        for v in mic where names[v.id] == nil { if let source = echoSource(v) { echoOf[v.id] = source } }
 
         // Voices heard before keep their numbers: best matches first.
         var pairs: [(voice: String, name: String, score: Float)] = []

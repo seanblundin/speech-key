@@ -320,7 +320,10 @@ final class DictationController: FnKeyMonitorDelegate {
         let after = AfterDictation.current
         var entry = DictationLog.Entry(time: Date(), app: s.app, raw: raw, final: final, changes: changes.map(\.description),
                                        audioSeconds: audioSeconds, waitSeconds: waitSeconds, cleanup: tidied.edits)
-        if log.enabled, s.app != "simulation" { AudioKeep.save(samples, time: entry.time, sampleRate: Double(SpeechEngine.sampleRate)) }
+        if log.enabled, s.app != "simulation" {
+            AudioKeep.save(samples, time: entry.time, sampleRate: Double(SpeechEngine.sampleRate))
+            VoicePrint.hear(samples)
+        }
         let label = { (verb: String) in Self.doneLabel(verb: verb, fixed: changes.map(\.to), learned: learned, after: after) }
         if s.app == "simulation" || dryRun {
             // Tests don't touch the clipboard.

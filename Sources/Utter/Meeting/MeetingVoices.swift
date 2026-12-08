@@ -12,14 +12,15 @@ import SpeechEngine
 /// "Them" when the call is a single voice, otherwise "Speaker 1", "Speaker 2"… in the order
 /// people first spoke. Putting real names on the numbers is left to whoever reads the file.
 enum MeetingVoices {
-    /// Off unless turned on, while it is still being proven on real meetings (as of 0.2.4 it had
-    /// never named a live meeting; it is on for Sean's Mac):
-    ///   defaults write ~/Library/Preferences/com.seanblundin.utter.plist nameVoices -bool true
-    /// Off, a meeting is recorded and saved exactly as before: no stream recordings, no splitting,
-    /// and no voices chip in the Meetings tab. Never on macOS 14, where the splitter's models can
-    /// crash inside Core ML (an Apple bug fixed in macOS 15; see FluidAudio's diarization notes).
+    /// On unless turned off:
+    ///   defaults write ~/Library/Preferences/com.seanblundin.utter.plist nameVoices -bool false
+    /// Off, a meeting is recorded and saved as it was before 0.2.4: no stream recordings, no
+    /// splitting, and no voices chip in the Meetings tab. Never on macOS 14, where the splitter's
+    /// models can crash inside Core ML (an Apple bug fixed in macOS 15; see FluidAudio's
+    /// diarization notes). It was off for everyone but Sean until 0.2.5, while it was proven on
+    /// real meetings.
     static var enabled: Bool {
-        UserDefaults.standard.bool(forKey: "nameVoices") && ProcessInfo.processInfo.operatingSystemVersion.majorVersion >= 15
+        (UserDefaults.standard.object(forKey: "nameVoices") as? Bool ?? true) && ProcessInfo.processInfo.operatingSystemVersion.majorVersion >= 15
     }
 
     /// Shorter recordings are left alone: too little speech to tell voices apart.
@@ -80,8 +81,12 @@ enum MeetingVoices {
                 continue
             }
             out.streams.insert(stream)
+            // A voice with next to nothing to say isn't a person; its lines keep the plain label.
+            var said: [String: Int] = [:]
+            for (n, voice) in zip(words, voices) { if let voice { said[voice, default: 0] += n } }
+            let strays = VoiceLabels.strays(words: said)
             for (line, voice) in zip(lines, voices) {
-                guard let voice else { continue }
+                guard let voice, !strays.contains(voice) else { continue }
                 voiceOf[.init(speaker: stream, start: line.start)] = stream + "/" + voice
             }
             for (voice, print) in split.prints { prints[stream + "/" + voice] = print }
@@ -235,9 +240,11 @@ final class StreamTape: @unchecked Sendable {
 }
 
 /// The user's own voice as 256 numbers, so a meeting can say which voice on the mic is "Me". Made
-/// from kept dictation recordings (the `keepAudio` setting), since every dictation is the user
-/// talking; without kept recordings there is no fingerprint and every voice gets a number.
-/// Stored in `voiceprint.json` next to the logs, remade weekly. Never leaves the Mac.
+/// from dictations, since every dictation is the user talking: from kept recordings when those
+/// are on (the `keepAudio` setting), otherwise from dictations as they happen, held in memory
+/// until there is a minute and a half of them and then let go (`hear`). Only the numbers are
+/// stored, in `voiceprint.json` next to the logs, remade weekly. Never leaves the Mac. It is the
+/// one voice Speech Key remembers; nobody else's outlives the meeting they spoke in.
 enum VoicePrint {
     struct Saved: Codable {
         let print: [Float]; let made: Date; let seconds: Double
@@ -248,16 +255,77 @@ enum VoicePrint {
     static let file = DictationLog.directory.appendingPathComponent("voiceprint.json")
     private static let maxAge: TimeInterval = 7 * 86_400
 
+    private static func saved() -> Saved? {
+        (try? Data(contentsOf: file)).flatMap { try? JSONDecoder().decode(Saved.self, from: $0) }
+    }
+
     static func mine() async -> [Float]? {
-        let saved = (try? Data(contentsOf: file)).flatMap { try? JSONDecoder().decode(Saved.self, from: $0) }
+        let saved = saved()
         if let saved, Date().timeIntervalSince(saved.made) < maxAge { return saved.print }
         return await remake() ?? saved?.print
+    }
+
+    /// A dictation that just happened. With no kept recordings to learn the voice from, dictations
+    /// are collected here, in memory only, until there are 90 seconds of them; then the fingerprint
+    /// is made and the sound is dropped. Nothing is collected while a fresh fingerprint exists.
+    static func hear(_ samples: [Float]) {
+        Task.detached(priority: .utility) { await hearNow(samples) }
+    }
+    static func hearNow(_ samples: [Float]) async {
+        guard MeetingVoices.enabled, AudioKeep.limit == 0, samples.count >= 4 * 16_000, samples.count <= 300 * 16_000 else { return }
+        await heard.add(samples)
+    }
+    private static let heard = Heard()
+
+    private actor Heard {
+        private var clips: [[Float]] = []
+        private var making = false
+
+        func add(_ clip: [Float]) async {
+            guard !making else { return }
+            if let saved = VoicePrint.saved(), saved.line != nil, Date().timeIntervalSince(saved.made) < VoicePrint.maxAge { clips = []; return }
+            clips.append(clip)
+            var total = clips.reduce(0) { $0 + $1.count }
+            while total > 180 * 16_000, clips.count > 1 { total -= clips.removeFirst().count }
+            guard total >= 90 * 16_000, clips.count >= 3 else { return }
+            making = true
+            defer { making = false }
+            let made = await VoicePrint.make(from: clips)
+            UtterLog.write(made ? "voiceprint made from \(clips.count) dictations as they happened"
+                                : "voiceprint: the last \(clips.count) dictations weren't clearly one voice; starting over")
+            clips = []
+        }
+    }
+
+    /// Both fingerprints from dictations held in memory, newest last. False when they aren't
+    /// clearly one person's voice.
+    static func make(from clips: [[Float]]) async -> Bool {
+        let gap = [Float](repeating: 0, count: 8_000)
+        var samples: [Float] = []
+        for clip in clips { samples += clip + gap }
+        guard let split = try? await SpeakerSplitter.shared.split(samples: samples) else { return false }
+        let seconds = split.seconds
+        guard let main = seconds.max(by: { $0.value < $1.value }), let print = split.prints[main.key],
+              main.value >= 0.6 * seconds.values.reduce(0, +) else { return false }
+        var sum = [Float](repeating: 0, count: 256)
+        var used = 0
+        for clip in clips.suffix(16) {
+            guard let p = try? await SpeakerSplitter.shared.fingerprint(Array(clip.dropFirst(8_000))), p.count == sum.count else { continue }
+            for i in sum.indices { sum[i] += p[i] }
+            used += 1
+        }
+        guard used >= 3 else { return false }
+        var made = Saved(print: print, made: Date(), seconds: main.value)
+        made.line = VoiceLabels.unit(sum)
+        guard let data = try? JSONEncoder().encode(made) else { return false }
+        try? FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+        return (try? data.write(to: file, options: .atomic)) != nil
     }
 
     /// The user's voice for comparing single lines against: the newest kept dictations, each
     /// fingerprinted by itself, averaged. Saved next to the main fingerprint.
     static func mineByLine() async -> [Float]? {
-        var saved = (try? Data(contentsOf: file)).flatMap { try? JSONDecoder().decode(Saved.self, from: $0) }
+        var saved = saved()
         if let line = saved?.line, let made = saved?.made, Date().timeIntervalSince(made) < maxAge { return line }
         guard let files = try? FileManager.default.contentsOfDirectory(at: AudioKeep.folder, includingPropertiesForKeys: nil) else { return saved?.line }
         var sum = [Float](repeating: 0, count: 256)

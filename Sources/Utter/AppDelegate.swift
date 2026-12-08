@@ -35,7 +35,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             guard let i = args.firstIndex(of: name), i + 1 < args.count else { return nil }
             return args[i + 1]
         }
-        let testing = args.contains { $0.hasPrefix("--simulate") || $0 == "--render-pill" || $0 == "--test-meeting" || $0 == "--test-voices" || $0 == "--test-line-voices" || $0 == "--replay-commands" || $0 == "--test-name-voices" || $0 == "--test-paste" || $0 == "--test-titles" || $0 == "--test-update-check" || $0 == "--give-codes" || $0 == "--verify-models" }
+        let testing = args.contains { $0.hasPrefix("--simulate") || $0 == "--render-pill" || $0 == "--test-meeting" || $0 == "--test-voices" || $0 == "--test-hear" || $0 == "--test-line-voices" || $0 == "--replay-commands" || $0 == "--test-name-voices" || $0 == "--test-paste" || $0 == "--test-titles" || $0 == "--test-update-check" || $0 == "--give-codes" || $0 == "--verify-models" }
         if testing { controller.log.enabled = false }
         fnMonitor = FnKeyMonitor()
         setup = SetupWindowController()
@@ -63,6 +63,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 controller.pill.show(.done("I closed mid-meeting, but it's all saved"), autoHideAfter: 4)
             }
             EventLog.remap(folders: MeetingLibrary.giveCodesToOlderMeetings(in: MeetingController.root))
+            // A meeting's recordings are removed when it ends; one that ended in a crash is cleaned up here.
+            MeetingVoices.pruneTapes(in: MeetingController.root)
         }
 
         history = History(log: controller.log, events: EventLog(enabled: !testing))
@@ -153,6 +155,32 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                     print(String(format: "%@  %@  %.1fs  title %d chars, summary %d chars", r == nil ? "FAILED" : "ok    ",
                                  m.folder.lastPathComponent, Date().timeIntervalSince(t0), r?.title.count ?? 0, r?.summary.count ?? 0))
                 }
+                NSApp.terminate(nil)
+            }
+            return
+        }
+        if let folder = arg("--test-hear") {
+            // SpeechKey --test-hear <folder of recordings> [--compare voiceprint.json]: learn the user's
+            // voice the way it is learned when no dictation audio is kept (from dictations as they
+            // happen, held in memory), oldest recording first, and say when the fingerprint was made.
+            Task {
+                let files = ((try? FileManager.default.contentsOfDirectory(at: URL(fileURLWithPath: folder), includingPropertiesForKeys: nil)) ?? [])
+                    .filter { ["m4a", "wav"].contains($0.pathExtension) }.sorted { $0.lastPathComponent < $1.lastPathComponent }
+                var fed = 0, seconds = 0.0
+                for f in files where !FileManager.default.fileExists(atPath: VoicePrint.file.path) {
+                    guard let clip = try? SpeechEngine.loadAudioFile(f) else { continue }
+                    await VoicePrint.hearNow(clip)
+                    fed += 1
+                    seconds += Double(clip.count) / 16_000
+                }
+                let made = (try? Data(contentsOf: VoicePrint.file)).flatMap { try? JSONDecoder().decode(VoicePrint.Saved.self, from: $0) }
+                print(String(format: "heard %d recordings (%.0fs); fingerprint %@", fed, seconds, made == nil ? "not made" : "made"))
+                if let made, let path = arg("--compare"),
+                   let other = (try? Data(contentsOf: URL(fileURLWithPath: path))).flatMap({ try? JSONDecoder().decode(VoicePrint.Saved.self, from: $0) }) {
+                    print(String(format: "against %@: voice %.2f, single lines %.2f", (path as NSString).lastPathComponent,
+                                 VoiceLabels.similarity(made.print, other.print), VoiceLabels.similarity(made.line ?? [], other.line ?? [])))
+                }
+                fflush(stdout)
                 NSApp.terminate(nil)
             }
             return

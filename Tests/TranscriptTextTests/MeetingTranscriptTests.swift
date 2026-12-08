@@ -178,6 +178,29 @@ struct MeetingTranscriptTests {
     }
 
     /// Scores from a real recording of five people around a room (2026-11-26).
+    @Test func aNewUserOnLaptopSpeakersIsStillMe() {
+        typealias V = VoiceLabels.Voice
+        let caller = VoiceLabels.unit([1, 0, 0, 0]), user = VoiceLabels.unit([0, 1, 0, 0])
+        // No fingerprint yet. The mic hears the user and the caller coming out of the speakers.
+        var names = VoiceLabels.names(voices: [V(id: "c1", print: caller, onMic: false), V(id: "m1", print: user, onMic: true),
+                                               V(id: "m2", print: VoiceLabels.unit([0.95, 0.1, 0, 0]), onMic: true)], mine: nil)
+        #expect(names == ["c1": "Them", "m1": "Me", "m2": "Them"])
+        // Two real people at the mic and no fingerprint: nobody can be called Me.
+        names = VoiceLabels.names(voices: [V(id: "c1", print: caller, onMic: false), V(id: "m1", print: user, onMic: true),
+                                           V(id: "m2", print: VoiceLabels.unit([0, 0, 1, 0]), onMic: true)], mine: nil)
+        #expect(names["m1"] != "Me" && names["m2"] != "Me")
+    }
+
+    @Test func aVoiceWithNextToNothingToSayGetsNoNumber() {
+        // A one-on-one call where the splitter heard two stray seconds as someone else.
+        #expect(VoiceLabels.strays(words: ["S1": 2362, "S2": 6]) == ["S2"])
+        // Four people, one of them quiet but really there.
+        #expect(VoiceLabels.strays(words: ["S1": 400, "S2": 300, "S3": 250, "S4": 40]).isEmpty)
+        // One voice is never a stray, however little it said.
+        #expect(VoiceLabels.strays(words: ["S1": 3]).isEmpty)
+        #expect(VoiceLabels.strays(words: [:]).isEmpty)
+    }
+
     @Test func myOwnLinesArePickedOutWhenTheRoomCannotBeToldApart() {
         let lines: [(start: TimeInterval, end: TimeInterval, score: Float)] = [
             (42.2, 44.7, 0.40),    // the user, short of sure, but right before a sure line
