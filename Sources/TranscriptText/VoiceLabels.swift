@@ -41,10 +41,16 @@ public enum VoiceLabels {
     /// six words, so a one-on-one call read like three people; without it the call is one voice
     /// again and stays "Them", exactly as it read before voices were told apart.
     public static let strayShare = 0.02
+    /// A share alone lets a stray through on a short call: on a three-minute one-on-one (2026-12-08)
+    /// two garbled lines, six words, were 7% of the call and became a "Speaker 2". So a voice also
+    /// needs this many words before it counts as a person.
+    public static let strayWords = 12
     public static func strays(words: [String: Int]) -> Set<String> {
         let all = words.values.reduce(0, +)
         guard words.count > 1, all > 0 else { return [] }
-        return Set(words.filter { Double($0.value) < strayShare * Double(all) }.keys)
+        let most = words.values.max() ?? 0
+        // The voice that spoke most is never a stray, however short the meeting.
+        return Set(words.filter { $0.value < most && (Double($0.value) < strayShare * Double(all) || $0.value < strayWords) }.keys)
     }
 
     /// The fallback when the voices in a room can't be told apart: which lines are clearly the

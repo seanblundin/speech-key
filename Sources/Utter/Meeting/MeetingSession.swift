@@ -114,6 +114,7 @@ final class MeetingSession {
         let micTape = MeetingVoices.enabled ? StreamTape(folder: folder, name: StreamTape.mic) : nil
         tapes[MeetingTranscript.me] = micTape
         mic.onSamples = { let s = meClock.align($0); meStats.add(s); micTape?.append(s); me.yield(s) }
+        mic.onChange = { UtterLog.write($0) }
         do { try mic.start() } catch { UtterLog.write("mic start failed: \(error)"); throw error }
         UtterLog.write("mic started: \(mic.formatDescription)")
         let them = makeStream(MeetingTranscript.them)

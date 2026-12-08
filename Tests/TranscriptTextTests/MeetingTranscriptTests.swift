@@ -197,6 +197,10 @@ struct MeetingTranscriptTests {
         // Four people, one of them quiet but really there.
         #expect(VoiceLabels.strays(words: ["S1": 400, "S2": 300, "S3": 250, "S4": 40]).isEmpty)
         // One voice is never a stray, however little it said.
+        // A short one-on-one where two garbled lines became a second voice (2026-12-08): 6 of 80 words.
+        #expect(VoiceLabels.strays(words: ["S1": 74, "S2": 6]) == ["S2"])
+        // Two people who each said a little are both people.
+        #expect(VoiceLabels.strays(words: ["S1": 14, "S2": 13]).isEmpty)
         #expect(VoiceLabels.strays(words: ["S1": 3]).isEmpty)
         #expect(VoiceLabels.strays(words: [:]).isEmpty)
     }
