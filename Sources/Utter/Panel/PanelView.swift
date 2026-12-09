@@ -7,7 +7,7 @@ import SpeechEngine
 struct PanelView: View {
     @ObservedObject var model: PanelModel
     @ObservedObject var history: History
-    /// Design review renders on a solid background; the real popover supplies its own material.
+    /// Design review renders on a solid background; the real panel supplies its own material.
     var solidBackground = false
 
     static let size = CGSize(width: 460, height: 640)

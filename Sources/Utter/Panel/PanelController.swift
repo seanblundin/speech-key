@@ -1,142 +1,149 @@
 import AppKit
 import SwiftUI
 
-/// Shows the panel under the menu-bar icon. The view is built once and kept, so opening it is
-/// instant; clicking anywhere else closes it.
+/// Shows the panel hanging under the menu-bar icon, the way the system's own menu-bar panels do
+/// (Control Center, Wi-Fi): no arrow, the icon lit while it is open, and it opens over anything,
+/// another app's full screen included. Clicking anywhere else closes it. The view is built once
+/// and kept, so opening is instant.
 ///
-/// Normally it is a popover. Over another app's full screen it can't be: Speech Key is a normal
-/// Dock app, and macOS shows a Dock app's windows over someone else's full screen only when they
-/// are panels that don't make the app active (the pill is one). A popover isn't, so until 0.2.5
-/// clicking the icon over a full-screen app showed nothing (Sean, 2026-12-08). There the same
-/// view hangs from the icon in a panel of that kind instead.
+/// It is a panel that takes typing without making Speech Key the app in front, the same kind as
+/// the pill. That is the only kind of window macOS will show over someone else's full screen for
+/// an app that lives in the Dock. Until 0.2.6 this was a popover, which showed nothing there
+/// (Sean, 2026-12-08). 0.2.5 tried to keep the popover and switch to a panel only over a full
+/// screen, by asking macOS whether one was showing (`NSApp.currentSystemPresentationOptions`).
+/// That answers "no" whenever Speech Key isn't the app in front, which is exactly when the
+/// question matters, so the switch never happened. Don't bring the question back: one way of
+/// opening, everywhere, has nothing to get wrong.
 @MainActor
-final class PanelController: NSObject, NSPopoverDelegate, NSWindowDelegate {
+final class PanelController: NSObject, NSWindowDelegate {
     let model: PanelModel
-    private let popover = NSPopover()
     /// Called just before the panel opens, so it shows fresh state.
     var willOpen: (() -> Void)?
     /// Called after it closes, so focus can go back to the app that had it.
     var didClose: (() -> Void)?
-    /// Where the panel hangs from when the menu-bar icon isn't on screen (a full menu bar).
-    private var anchor: NSWindow?
-    /// The panel used over another app's full screen, built the first time it is needed.
-    private var floating: FloatingPanel?
+    private var panel: HangingPanel!
+    private weak var litButton: NSStatusBarButton?
     private var clickAway: Any?
+    private var clickInApp: Any?
     private var spaceChange: NSObjectProtocol?
+    private var shown = false
+    private var openedAt = Date.distantPast
     private var closedAt = Date.distantPast
+    private static let corner: CGFloat = 14
 
     init(model: PanelModel) {
         self.model = model
         super.init()
-        let host = NSHostingController(rootView: PanelView(model: model, history: model.history))
-        host.sizingOptions = []
-        host.view.frame = NSRect(origin: .zero, size: PanelView.size)
-        popover.contentViewController = host
-        popover.contentSize = PanelView.size
-        popover.behavior = .transient
-        popover.animates = true
-        popover.delegate = self
+        panel = makePanel()
         model.actions.close = { [weak self] in self?.close() }
     }
 
-    var isOpen: Bool { popover.isShown || floating?.isVisible == true }
+    var isOpen: Bool { shown }
+    /// The first moments after opening, while macOS may still be moving Speech Key to the front.
+    private var settling: Bool { Date().timeIntervalSince(openedAt) < 0.6 }
 
     func toggle(from button: NSStatusBarButton) {
-        if isOpen { close(); return }
-        // The click that closed the floating panel (it lost focus on mouse-down) mustn't reopen it on mouse-up.
+        if shown { close(); return }
+        // The mouse-down that closed it mustn't open it again on mouse-up.
         if Date().timeIntervalSince(closedAt) < 0.3 { return }
         open(from: button)
     }
 
-    /// Another app is in full screen on the space in front.
-    private var overFullScreen: Bool {
-        !NSApp.isActive && NSApp.currentSystemPresentationOptions.contains(.fullScreen)
-    }
-
-    func open(from button: NSStatusBarButton) {
-        if overFullScreen { openFloating(under: button); return }
-        willOpen?()
-        // Typing in the panel needs Utter to be the active app; macOS gives focus back on close.
-        NSApp.activate(ignoringOtherApps: true)
-        popover.show(relativeTo: button.bounds, of: button, preferredEdge: .minY)
-        popover.contentViewController?.view.window?.makeKey()
-    }
-
     /// Opens the panel with no menu-bar icon to hang it from (the icon is hidden behind a full
     /// menu bar): from the top-right corner of the screen, where the icon would be.
-    func openWithoutIcon() {
-        guard !popover.isShown, let screen = NSScreen.main else { return }
-        let frame = NSRect(x: screen.visibleFrame.maxX - 60, y: screen.visibleFrame.maxY - 2, width: 24, height: 2)
-        let window = anchor ?? {
-            let w = NSWindow(contentRect: frame, styleMask: .borderless, backing: .buffered, defer: false)
-            w.isOpaque = false
-            w.backgroundColor = .clear
-            w.level = .statusBar
-            w.ignoresMouseEvents = true
-            w.isReleasedWhenClosed = false
-            w.contentView = NSView(frame: NSRect(origin: .zero, size: frame.size))
-            return w
-        }()
-        anchor = window
-        window.setFrame(frame, display: false)
-        window.orderFrontRegardless()
-        guard let view = window.contentView else { return }
+    func openWithoutIcon() { open(from: nil) }
+
+    func open(from button: NSStatusBarButton?) {
+        guard !shown, let screen = button?.window?.screen ?? NSScreen.main else { return }
         willOpen?()
-        NSApp.activate(ignoringOtherApps: true)
-        popover.show(relativeTo: view.bounds, of: view, preferredEdge: .minY)
-        popover.contentViewController?.view.window?.makeKey()
+        let size = PanelView.size
+        // Hung from the icon and kept on the screen. With no icon, or with the menu bar tucked
+        // away so the icon reports a place off the screen, it hangs from the top-right instead.
+        var icon = button.flatMap { b in b.window.map { $0.convertToScreen(b.convert(b.bounds, to: nil)) } } ?? .zero
+        if icon.isEmpty || !screen.frame.intersects(icon) {
+            icon = NSRect(x: screen.frame.maxX - 72, y: screen.visibleFrame.maxY, width: 24, height: screen.frame.maxY - screen.visibleFrame.maxY)
+        }
+        let x = min(max(icon.midX - size.width / 2, screen.frame.minX + 8), screen.frame.maxX - size.width - 8)
+        let top = min(icon.minY, screen.frame.maxY) - 5
+        let place = NSRect(x: x, y: max(top - size.height, screen.frame.minY + 8), width: size.width, height: size.height)
+        // It drops into place: a short fade and a few points of travel.
+        panel.setFrame(place.offsetBy(dx: 0, dy: 6), display: true)
+        panel.alphaValue = 0
+        shown = true
+        openedAt = Date()
+        panel.makeKeyAndOrderFront(nil)
+        panel.orderFrontRegardless()
+        NSAnimationContext.runAnimationGroup { ctx in
+            ctx.duration = 0.14
+            ctx.timingFunction = CAMediaTimingFunction(name: .easeOut)
+            panel.animator().alphaValue = 1
+            panel.animator().setFrame(place, display: true)
+        }
+        // The icon stays lit while its panel is open. Set a beat later: the click itself un-lights it.
+        litButton = button
+        DispatchQueue.main.async { [weak self] in if self?.shown == true { self?.litButton?.highlight(true) } }
+        // A click anywhere else, or a change of space, puts it away.
+        clickAway = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown, .otherMouseDown]) { [weak self] _ in
+            Task { @MainActor in self?.close() }
+        }
+        clickInApp = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown, .otherMouseDown]) { [weak self] event in
+            MainActor.assumeIsolated {
+                // A click on the icon is the icon's to handle (it closes the panel on mouse-up).
+                if let self, event.window !== self.panel, event.window !== self.litButton?.window { self.close() }
+            }
+            return event
+        }
+        spaceChange = NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.activeSpaceDidChangeNotification, object: nil, queue: .main) { [weak self] _ in
+            Task { @MainActor in
+                guard let self, self.shown else { return }
+                // A Dock click over another app's full screen: macOS brings Speech Key to the front and
+                // slides to another space a moment after the panel opens. The panel goes along (it is
+                // on every space); it only closes for a change of space the user makes later.
+                if self.settling { self.panel.makeKeyAndOrderFront(nil) } else { self.close() }
+            }
+        }
     }
 
     func close() {
-        if floating?.isVisible == true { closeFloating() } else { popover.performClose(nil) }
-    }
-
-    func popoverDidClose(_ notification: Notification) { closed() }
-
-    private func closed() {
+        guard shown else { return }
+        shown = false
+        closedAt = Date()
+        if let clickAway { NSEvent.removeMonitor(clickAway) }
+        if let clickInApp { NSEvent.removeMonitor(clickInApp) }
+        clickAway = nil
+        clickInApp = nil
+        if let spaceChange { NSWorkspace.shared.notificationCenter.removeObserver(spaceChange) }
+        spaceChange = nil
+        litButton?.highlight(false)
+        litButton = nil
+        NSAnimationContext.runAnimationGroup({ ctx in
+            ctx.duration = 0.09
+            panel.animator().alphaValue = 0
+        }, completionHandler: { [weak self] in
+            MainActor.assumeIsolated { if let self, !self.shown { self.panel.orderOut(nil) } }
+        })
         // A fix left waiting on "Add to your glossary?" still counts; it just isn't added.
         if model.prompt != nil { model.answerPrompt(add: false) }
         model.editing = nil
         model.renaming = nil
         if model.page == .settings { model.page = .history }
-        anchor?.orderOut(nil)
         didClose?()
     }
 
-    // MARK: - Over another app's full screen
-
-    private func openFloating(under button: NSStatusBarButton) {
-        let panel = floating ?? makeFloating()
-        floating = panel
-        guard let screen = button.window?.screen ?? NSScreen.main else { return }
-        willOpen?()
-        // Hung from the icon, kept on the screen. With the menu bar tucked away the icon's window
-        // can report a place off the top; then it hangs from the top-right, where the icon lives.
-        let size = PanelView.size
-        var icon = button.window.map { $0.convertToScreen(button.convert(button.bounds, to: nil)) } ?? .zero
-        if !screen.frame.intersects(icon) || icon.isEmpty {
-            icon = NSRect(x: screen.frame.maxX - 72, y: screen.frame.maxY - 24, width: 24, height: 24)
+    func windowDidResignKey(_ notification: Notification) {
+        // A Dock click opens the panel while macOS is still bringing Speech Key to the front, and
+        // that shuffle can take the keyboard away for a moment. Take it back instead of closing.
+        if shown, settling {
+            DispatchQueue.main.async { [weak self] in if self?.shown == true { self?.panel.makeKey() } }
+            return
         }
-        let x = min(max(icon.midX - size.width / 2, screen.frame.minX + 8), screen.frame.maxX - size.width - 8)
-        let top = min(icon.minY - 6, screen.frame.maxY - 6)
-        panel.setFrame(NSRect(x: x, y: max(top - size.height, screen.frame.minY + 8), width: size.width, height: size.height), display: true)
-        panel.alphaValue = 0
-        panel.makeKeyAndOrderFront(nil)
-        panel.orderFrontRegardless()
-        NSAnimationContext.runAnimationGroup { $0.duration = 0.12; panel.animator().alphaValue = 1 }
-        // A click in any other app, or a change of space, puts it away, as a popover would.
-        clickAway = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown, .otherMouseDown]) { [weak self] _ in
-            Task { @MainActor in self?.closeFloating() }
-        }
-        spaceChange = NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.activeSpaceDidChangeNotification, object: nil, queue: .main) { [weak self] _ in
-            Task { @MainActor in self?.closeFloating() }
-        }
+        close()
     }
 
-    private func makeFloating() -> FloatingPanel {
+    private func makePanel() -> HangingPanel {
         let size = PanelView.size
-        let panel = FloatingPanel(contentRect: NSRect(origin: .zero, size: size), styleMask: [.borderless, .nonactivatingPanel],
-                                  backing: .buffered, defer: false)
+        let panel = HangingPanel(contentRect: NSRect(origin: .zero, size: size), styleMask: [.borderless, .nonactivatingPanel],
+                                 backing: .buffered, defer: false)
         panel.isOpaque = false
         panel.backgroundColor = .clear
         panel.hasShadow = true
@@ -145,50 +152,51 @@ final class PanelController: NSObject, NSPopoverDelegate, NSWindowDelegate {
         panel.hidesOnDeactivate = false
         panel.isMovable = false
         panel.isReleasedWhenClosed = false
+        panel.animationBehavior = .none
         panel.delegate = self
-        panel.onCancel = { [weak self] in self?.closeFloating() }
-        // The popover's own material and corners, so it reads as the same panel.
+        panel.onCancel = { [weak self] in self?.close() }
+        // The material the system's own menu-bar panels use, with their rounded corners.
         let glass = NSVisualEffectView(frame: NSRect(origin: .zero, size: size))
         glass.material = .popover
         glass.blendingMode = .behindWindow
         glass.state = .active
-        glass.wantsLayer = true
-        glass.layer?.cornerRadius = 12
-        glass.layer?.cornerCurve = .continuous
-        glass.layer?.masksToBounds = true
+        glass.maskImage = Self.roundedMask(radius: Self.corner)
         let host = NSHostingView(rootView: PanelView(model: model, history: model.history))
         host.sizingOptions = []
         host.frame = glass.bounds
         host.autoresizingMask = [.width, .height]
         glass.addSubview(host)
+        let edge = PanelEdge(frame: glass.bounds)
+        edge.radius = Self.corner
+        edge.autoresizingMask = [.width, .height]
+        glass.addSubview(edge)
         panel.contentView = glass
         return panel
     }
 
-    private func closeFloating() {
-        guard let panel = floating, panel.isVisible else { return }
-        if let clickAway { NSEvent.removeMonitor(clickAway) }
-        clickAway = nil
-        if let spaceChange { NSWorkspace.shared.notificationCenter.removeObserver(spaceChange) }
-        spaceChange = nil
-        closedAt = Date()
-        panel.orderOut(nil)
-        closed()
-    }
-
-    func windowDidResignKey(_ notification: Notification) {
-        if (notification.object as? NSWindow) === floating { closeFloating() }
+    /// A stretchable rounded rectangle: the shape the frosted background is cut to.
+    private static func roundedMask(radius: CGFloat) -> NSImage {
+        let side = radius * 2 + 1
+        let image = NSImage(size: NSSize(width: side, height: side), flipped: false) { rect in
+            NSColor.black.setFill()
+            NSBezierPath(roundedRect: rect, xRadius: radius, yRadius: radius).fill()
+            return true
+        }
+        image.capInsets = NSEdgeInsets(top: radius, left: radius, bottom: radius, right: radius)
+        image.resizingMode = .stretch
+        return image
     }
 }
 
-/// A panel that takes typing without making Speech Key the active app, which is what lets it sit
-/// over another app's full screen.
-private final class FloatingPanel: NSPanel {
+/// A panel that takes typing without making Speech Key the app in front, which is what lets it
+/// open over another app's full screen.
+private final class HangingPanel: NSPanel {
     var onCancel: (() -> Void)?
     override var canBecomeKey: Bool { true }
     override var canBecomeMain: Bool { false }
     override func cancelOperation(_ sender: Any?) { onCancel?() }
-    /// ⌘C, ⌘V, ⌘X, ⌘A and ⌘Z normally come from the Edit menu, which only answers while the app is active.
+    /// ⌘C, ⌘V, ⌘X, ⌘A and ⌘Z normally come from the Edit menu, which only answers while Speech
+    /// Key is the app in front. Here it usually isn't, so the panel answers them itself.
     override func performKeyEquivalent(with event: NSEvent) -> Bool {
         if super.performKeyEquivalent(with: event) { return true }
         guard event.modifierFlags.intersection(.deviceIndependentFlagsMask) == .command else { return false }
@@ -201,5 +209,17 @@ private final class FloatingPanel: NSPanel {
         default: nil
         }
         return action.map { NSApp.sendAction($0, to: nil, from: self) } ?? false
+    }
+}
+
+/// The hairline around the panel, so its edge reads against any background, light or dark.
+private final class PanelEdge: NSView {
+    var radius: CGFloat = 14
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+    override func draw(_ dirtyRect: NSRect) {
+        NSColor.separatorColor.setStroke()
+        let path = NSBezierPath(roundedRect: bounds.insetBy(dx: 0.5, dy: 0.5), xRadius: radius - 0.5, yRadius: radius - 0.5)
+        path.lineWidth = 1
+        path.stroke()
     }
 }

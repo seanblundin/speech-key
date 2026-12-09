@@ -90,7 +90,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         panel.didClose = { [weak self] in self?.giveFocusBack() }
         if !testing { NSApp.mainMenu = makeMainMenu(); watchAppInFront() }
         // Remote control, so Claude can take a snapshot or end a meeting on Sean's behalf:
-        //   com.seanblundin.utter.meeting.snapshot / .end
+        //   com.seanblundin.utter.meeting.snapshot / .end, and com.seanblundin.utter.panel.toggle
         // There is no remote "start": any app can post these, and starting turns on the mic.
         // Off unless turned on (`defaults write com.seanblundin.utter remoteMeetingControl -bool true`,
         // as on Sean's Mac), so other apps can't end or snapshot anyone else's meetings (2026-10-25).
@@ -103,6 +103,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         center.addObserver(self, selector: #selector(remoteSnapshot), name: Notification.Name("com.seanblundin.utter.meeting.snapshot"),
                            object: nil, suspensionBehavior: .deliverImmediately)
         center.addObserver(self, selector: #selector(remoteEnd), name: Notification.Name("com.seanblundin.utter.meeting.end"),
+                           object: nil, suspensionBehavior: .deliverImmediately)
+        // The same as a click on the menu-bar icon, so opening the panel can be tested without a hand on the mouse.
+        center.addObserver(self, selector: #selector(statusItemClicked), name: Notification.Name("com.seanblundin.utter.panel.toggle"),
                            object: nil, suspensionBehavior: .deliverImmediately)
         UtterLog.write("remote meeting control on")
         }
