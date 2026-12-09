@@ -13,6 +13,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var glossaryStore: GlossaryStore!
     private var commands: CommandRunner!
     private var panel: PanelController!
+    private var statusMenu: StatusMenu!
     private var titler: MeetingTitler?
     private var accessibilityPoll: Timer?
     /// The app that was in front before Speech Key's panel or setup window took focus.
@@ -104,8 +105,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                            object: nil, suspensionBehavior: .deliverImmediately)
         center.addObserver(self, selector: #selector(remoteEnd), name: Notification.Name("com.seanblundin.utter.meeting.end"),
                            object: nil, suspensionBehavior: .deliverImmediately)
-        // The same as a click on the menu-bar icon, so opening the panel can be tested without a hand on the mouse.
-        center.addObserver(self, selector: #selector(statusItemClicked), name: Notification.Name("com.seanblundin.utter.panel.toggle"),
+        // Opens or closes the panel under the menu-bar icon, so it can be tested without a hand on the mouse.
+        center.addObserver(self, selector: #selector(remoteTogglePanel), name: Notification.Name("com.seanblundin.utter.panel.toggle"),
                            object: nil, suspensionBehavior: .deliverImmediately)
         UtterLog.write("remote meeting control on")
         }
@@ -115,9 +116,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
         statusItem.button?.image = NSImage(systemSymbolName: "waveform", accessibilityDescription: "SpeechKey")
         statusItem.button?.image?.isTemplate = true
-        statusItem.button?.target = self
-        statusItem.button?.action = #selector(statusItemClicked)
-        statusItem.button?.sendAction(on: [.leftMouseUp, .rightMouseUp])
+        // A click on the icon opens a plain menu, which macOS shows over anything (see StatusMenu).
+        statusMenu = StatusMenu(model: panel.model)
+        statusMenu.refresh = { [weak self] in self?.refreshPanel() }
+        statusMenu.openPanel = { [weak self] page in self?.openPanelInFront(page: page) }
+        statusMenu.copied = { [weak self] in
+            guard let pill = self?.controller.pill, pill.model.mode == .hidden else { return }
+            pill.show(.done("Copied"), autoHideAfter: 1.2)
+        }
+        statusItem.menu = statusMenu.menu
 
         // Test and design-review modes: no permission prompts.
         if let i = CommandLine.arguments.firstIndex(of: "--render-pill"), i + 1 < CommandLine.arguments.count {
@@ -403,7 +410,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
         MainActor.assumeIsolated {
             if setup.isVisible { NSApp.activate(ignoringOtherApps: true); return }
-            if panel.isOpen { panel.close(); return }      // a second click puts it away, like the menu-bar icon
+            if panel.isOpen { panel.close("Dock icon again"); return }      // a second click puts it away
             if let button = statusItem?.button, !menuBarIconHidden { panel.open(from: button) } else { panel.openWithoutIcon() }
         }
         return false
@@ -648,9 +655,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     @objc private func remoteSnapshot() { UtterLog.write("remote: snapshot"); meeting.snapshot() }
     @objc private func remoteEnd() { UtterLog.write("remote: end"); meeting.end() }
 
-    @objc private func statusItemClicked() {
+    @objc private func remoteTogglePanel() {
         guard let button = statusItem.button else { return }
         panel.toggle(from: button)
+    }
+
+    /// "Open Speech Key" and "Settings…" in the icon's menu. The same as a click on the Dock icon:
+    /// Speech Key comes to the front and the panel opens, and when the panel closes, the app that
+    /// was in front gets its place back. In front, the panel has the keyboard like any window; as
+    /// a guest over another app it lost it to some apps (Claude in full screen, 2026-12-09).
+    @MainActor private func openPanelInFront(page: PanelModel.Page?) {
+        rememberAppInFront()
+        NSApp.activate(ignoringOtherApps: true)
+        if setup.isVisible { return }
+        if !panel.isOpen {
+            if let button = statusItem?.button, !menuBarIconHidden { panel.open(from: button) } else { panel.openWithoutIcon() }
+        }
+        if let page { panel.model.page = page }
     }
 
     @MainActor private func makePanelModel(brain: CommandBrain) -> PanelModel {

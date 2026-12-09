@@ -2,9 +2,13 @@ import AppKit
 import SwiftUI
 
 /// Shows the panel hanging under the menu-bar icon, the way the system's own menu-bar panels do
-/// (Control Center, Wi-Fi): no arrow, the icon lit while it is open, and it opens over anything,
-/// another app's full screen included. Clicking anywhere else closes it. The view is built once
-/// and kept, so opening is instant.
+/// (Control Center, Wi-Fi): no arrow, and the icon lit while it is open. Clicking anywhere else
+/// closes it. The view is built once and kept, so opening is instant.
+///
+/// It opens from "Open Speech Key" in the icon's menu and from the Dock icon, both with Speech
+/// Key in front. A click on the menu-bar icon itself opens a plain menu instead (see StatusMenu
+/// for why). Every opening and closing is logged with its cause, so a panel that vanishes can be
+/// explained from the log instead of by testing on someone's screen.
 ///
 /// It is a panel that takes typing without making Speech Key the app in front, the same kind as
 /// the pill. That is the only kind of window macOS will show over someone else's full screen for
@@ -43,7 +47,7 @@ final class PanelController: NSObject, NSWindowDelegate {
     private var settling: Bool { Date().timeIntervalSince(openedAt) < 0.6 }
 
     func toggle(from button: NSStatusBarButton) {
-        if shown { close(); return }
+        if shown { close("asked again"); return }
         // The mouse-down that closed it mustn't open it again on mouse-up.
         if Date().timeIntervalSince(closedAt) < 0.3 { return }
         open(from: button)
@@ -71,6 +75,7 @@ final class PanelController: NSObject, NSWindowDelegate {
         panel.alphaValue = 0
         shown = true
         openedAt = Date()
+        UtterLog.write("panel open, \(button == nil ? "no icon" : "under icon"), in front: \(NSWorkspace.shared.frontmostApplication?.localizedName ?? "?")")
         panel.makeKeyAndOrderFront(nil)
         panel.orderFrontRegardless()
         NSAnimationContext.runAnimationGroup { ctx in
@@ -84,12 +89,12 @@ final class PanelController: NSObject, NSWindowDelegate {
         DispatchQueue.main.async { [weak self] in if self?.shown == true { self?.litButton?.highlight(true) } }
         // A click anywhere else, or a change of space, puts it away.
         clickAway = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown, .otherMouseDown]) { [weak self] _ in
-            Task { @MainActor in self?.close() }
+            Task { @MainActor in self?.close("click in another app") }
         }
         clickInApp = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown, .otherMouseDown]) { [weak self] event in
             MainActor.assumeIsolated {
                 // A click on the icon is the icon's to handle (it closes the panel on mouse-up).
-                if let self, event.window !== self.panel, event.window !== self.litButton?.window { self.close() }
+                if let self, event.window !== self.panel, event.window !== self.litButton?.window { self.close("click elsewhere in Speech Key") }
             }
             return event
         }
@@ -99,15 +104,16 @@ final class PanelController: NSObject, NSWindowDelegate {
                 // A Dock click over another app's full screen: macOS brings Speech Key to the front and
                 // slides to another space a moment after the panel opens. The panel goes along (it is
                 // on every space); it only closes for a change of space the user makes later.
-                if self.settling { self.panel.makeKeyAndOrderFront(nil) } else { self.close() }
+                if self.settling { self.panel.makeKeyAndOrderFront(nil) } else { self.close("space changed") }
             }
         }
     }
 
-    func close() {
+    func close(_ why: String = "asked") {
         guard shown else { return }
         shown = false
         closedAt = Date()
+        UtterLog.write(String(format: "panel closed after %.1fs: %@", closedAt.timeIntervalSince(openedAt), why))
         if let clickAway { NSEvent.removeMonitor(clickAway) }
         if let clickInApp { NSEvent.removeMonitor(clickInApp) }
         clickAway = nil
@@ -137,7 +143,7 @@ final class PanelController: NSObject, NSWindowDelegate {
             DispatchQueue.main.async { [weak self] in if self?.shown == true { self?.panel.makeKey() } }
             return
         }
-        close()
+        close("lost the keyboard")
     }
 
     private func makePanel() -> HangingPanel {
@@ -154,7 +160,7 @@ final class PanelController: NSObject, NSWindowDelegate {
         panel.isReleasedWhenClosed = false
         panel.animationBehavior = .none
         panel.delegate = self
-        panel.onCancel = { [weak self] in self?.close() }
+        panel.onCancel = { [weak self] in self?.close("esc") }
         // The material the system's own menu-bar panels use, with their rounded corners.
         let glass = NSVisualEffectView(frame: NSRect(origin: .zero, size: size))
         glass.material = .popover
