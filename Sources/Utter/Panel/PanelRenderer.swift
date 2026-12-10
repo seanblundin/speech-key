@@ -1,7 +1,7 @@
 import AppKit
 import SwiftUI
 
-/// Renders the panel's tabs with made-up sample content, light and dark, and writes out the icon's menu, for design review:
+/// Renders the panel's tabs with made-up sample content, light and dark, for design review:
 /// `SpeechKey --render-pill <dir>` (the same run renders the pill).
 @MainActor
 enum PanelRenderer {
@@ -204,20 +204,6 @@ enum PanelRenderer {
                                    to: "\(dir)/\(name)-\(suffix).png", appearance: appearance)
             }
         }
-        // The icon's menu, as text (a menu can't be drawn off screen): ready, mid-meeting, with
-        // something to fix, and brand new.
-        let needsFix = makeModel(page: .history)
-        needsFix.status = "Needs Accessibility to hear fn"
-        needsFix.statusColor = .systemOrange
-        needsFix.isReady = false
-        needsFix.problems = [.init(id: "ax", text: "Speech Key needs Accessibility to hear fn.", button: "Open Settings") {}]
-        let brandNew = makeModel(page: .history, empty: true)
-        brandNew.meetings = []
-        let menus = [("ready", makeModel(page: .history)), ("meeting live", live), ("needs a fix", needsFix), ("brand new", brandNew)]
-        let text = menus.map { name, model in
-            "== \(name) ==\n" + StatusMenu(model: model).rows().map(\.line).joined(separator: "\n")
-        }.joined(separator: "\n\n")
-        try? (text + "\n").write(toFile: "\(dir)/menu.txt", atomically: true, encoding: .utf8)
         print("rendered panel to \(dir)")
     }
 }

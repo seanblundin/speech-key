@@ -5,10 +5,10 @@ import SwiftUI
 /// (Control Center, Wi-Fi): no arrow, and the icon lit while it is open. Clicking anywhere else
 /// closes it. The view is built once and kept, so opening is instant.
 ///
-/// It opens from "Open Speech Key" in the icon's menu and from the Dock icon, both with Speech
-/// Key in front. A click on the menu-bar icon itself opens a plain menu instead (see StatusMenu
-/// for why). Every opening and closing is logged with its cause, so a panel that vanishes can be
-/// explained from the log instead of by testing on someone's screen.
+/// A plain macOS menu under the icon was tried for a day (2026-12-09) and thrown out: a menu
+/// can't do double-click to edit, search or tabs (Sean: "this new UI is trash"). So the panel
+/// stays, and every opening and closing is logged with its cause, plus whether the panel really
+/// was on screen a moment after opening, so one that vanishes can be explained from the log.
 ///
 /// It is a panel that takes typing without making Speech Key the app in front, the same kind as
 /// the pill. That is the only kind of window macOS will show over someone else's full screen for
@@ -75,7 +75,9 @@ final class PanelController: NSObject, NSWindowDelegate {
         panel.alphaValue = 0
         shown = true
         openedAt = Date()
-        UtterLog.write("panel open, \(button == nil ? "no icon" : "under icon"), in front: \(NSWorkspace.shared.frontmostApplication?.localizedName ?? "?")")
+        UtterLog.write("panel open, \(button == nil ? "no icon" : "under icon"), at \(Int(place.minX)),\(Int(place.minY)) on a \(Int(screen.frame.width))x\(Int(screen.frame.height)) screen, \(Self.scene())")
+        let opening = openedAt
+        for delay in [0.3, 1.0] { DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in self?.logWhereItIs(opening, after: delay) } }
         panel.makeKeyAndOrderFront(nil)
         panel.orderFrontRegardless()
         NSAnimationContext.runAnimationGroup { ctx in
@@ -104,7 +106,10 @@ final class PanelController: NSObject, NSWindowDelegate {
                 // A Dock click over another app's full screen: macOS brings Speech Key to the front and
                 // slides to another space a moment after the panel opens. The panel goes along (it is
                 // on every space); it only closes for a change of space the user makes later.
-                if self.settling { self.panel.makeKeyAndOrderFront(nil) } else { self.close("space changed") }
+                if self.settling {
+                    UtterLog.write("panel: space changed while opening; staying, \(Self.scene())")
+                    self.panel.makeKeyAndOrderFront(nil)
+                } else { self.close("space changed") }
             }
         }
     }
@@ -113,7 +118,7 @@ final class PanelController: NSObject, NSWindowDelegate {
         guard shown else { return }
         shown = false
         closedAt = Date()
-        UtterLog.write(String(format: "panel closed after %.1fs: %@", closedAt.timeIntervalSince(openedAt), why))
+        UtterLog.write(String(format: "panel closed after %.2fs: %@, ", closedAt.timeIntervalSince(openedAt), why) + Self.scene())
         if let clickAway { NSEvent.removeMonitor(clickAway) }
         if let clickInApp { NSEvent.removeMonitor(clickInApp) }
         clickAway = nil
@@ -140,10 +145,26 @@ final class PanelController: NSObject, NSWindowDelegate {
         // A Dock click opens the panel while macOS is still bringing Speech Key to the front, and
         // that shuffle can take the keyboard away for a moment. Take it back instead of closing.
         if shown, settling {
+            UtterLog.write("panel: lost the keyboard while opening; taking it back, \(Self.scene())")
             DispatchQueue.main.async { [weak self] in if self?.shown == true { self?.panel.makeKey() } }
             return
         }
         close("lost the keyboard")
+    }
+
+    /// Who is in front, for the log.
+    private static func scene() -> String {
+        "in front: \(NSWorkspace.shared.frontmostApplication?.localizedName ?? "?"), Speech Key \(NSApp.isActive ? "active" : "not active")"
+    }
+
+    /// Asks the window server whether the panel is really on screen (AppKit says yes even for a
+    /// window stuck on another space), and writes that down.
+    private func logWhereItIs(_ opening: Date, after delay: TimeInterval) {
+        guard openedAt == opening else { return }
+        let info = (CGWindowListCopyWindowInfo([.optionIncludingWindow], CGWindowID(panel.windowNumber)) as? [[String: Any]])?.first
+        let onScreen = (info?[kCGWindowIsOnscreen as String] as? Bool) ?? false
+        let layer = info?[kCGWindowLayer as String] as? Int ?? -1
+        UtterLog.write("panel \(delay)s after opening: \(shown ? "open" : "closed"), on screen \(onScreen), layer \(layer), alpha \(panel.alphaValue), has keyboard \(panel.isKeyWindow), on this space \(panel.isOnActiveSpace), \(Self.scene())")
     }
 
     private func makePanel() -> HangingPanel {
