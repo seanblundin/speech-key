@@ -34,6 +34,7 @@ final class PanelModel: ObservableObject {
         var openMeetingsFolder: () -> Void = {}
         var openGlossary: () -> Void = {}
         var openLog: () -> Void = {}
+        var reportProblem: () -> Void = {}
         var showSetup: () -> Void = {}
         var setLaunchAtLogin: (Bool) -> Void = { _ in }
         var chooseGlossary: () -> Void = {}
@@ -56,6 +57,8 @@ final class PanelModel: ObservableObject {
     @Published var showingRaw: Set<Date> = []
     /// Design renders only: a row to draw as if the pointer were over it.
     var previewHover: Date?
+    /// Design renders only: show the Settings page scrolled to its end.
+    var previewEndOfSettings = false
     /// The history row or meeting just copied, for its "Copied" tick.
     @Published var copied: Date?
     @Published var copiedMeeting: URL?

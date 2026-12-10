@@ -112,6 +112,9 @@ enum PanelRenderer {
         az.glossarySort = .alphabetical
         shots.append(("panel-5c-glossary-az", az))
         shots.append(("panel-6-settings", makeModel(page: .settings)))
+        let settingsEnd = makeModel(page: .settings)
+        settingsEnd.previewEndOfSettings = true
+        shots.append(("panel-6b-settings-end", settingsEnd))
         shots.append(("panel-7-empty", makeModel(page: .history, empty: true)))
         // The Raw switch: one row hovered (switch offered), one flipped to its raw words; and a name
         // learned from its spelling.
@@ -204,6 +207,11 @@ enum PanelRenderer {
                                    to: "\(dir)/\(name)-\(suffix).png", appearance: appearance)
             }
         }
+        // "Report a problem", as text: the report this Mac would write, and the email it would start.
+        let log = (try? String(contentsOf: UtterLog.url, encoding: .utf8)) ?? ""
+        try? ProblemReport.text(log: log, facts: ["Hears the key: true, can paste: true, microphone: granted, speech model: ready"])
+            .write(toFile: "\(dir)/report.txt", atomically: true, encoding: .utf8)
+        try? (ProblemReport.email?.absoluteString ?? "no email").write(toFile: "\(dir)/report-email.txt", atomically: true, encoding: .utf8)
         print("rendered panel to \(dir)")
     }
 }

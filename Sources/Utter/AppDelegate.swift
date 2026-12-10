@@ -667,6 +667,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             openMeetingsFolder: { [weak self] in self?.meeting.openFolder() },
             openGlossary: { NSWorkspace.shared.open(URL(fileURLWithPath: UtterPaths.glossary)) },
             openLog: { Self.revealLog() },
+            reportProblem: { [weak self] in self?.reportProblem() },
             showSetup: { [weak self] in self?.panel.close(); self?.rememberAppInFront(); self?.setup.show() },
             setLaunchAtLogin: { [weak self] on in self?.setLaunchAtLogin(on) },
             chooseGlossary: { [weak self] in self?.chooseGlossary() },
@@ -755,6 +756,26 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         UtterPaths.setMeetings(url)
         panel.model.meetingsRoot = url
         refreshPanel()
+    }
+
+    /// Settings' "Report a problem": a report file shown in Finder, then an email to attach it to.
+    /// The email opens a moment later so it ends up in front, with the file right behind it.
+    @MainActor private func reportProblem() {
+        panel.close("report a problem")
+        let engine: String = switch controller.engineState {
+        case .ready: "ready"
+        case .loading: "loading"
+        case .failed(let why): "failed (\(why))"
+        }
+        let facts = ["Hears the key: \(Permissions.keys), can paste: \(Permissions.paste), microphone: \(Permissions.mic), speech model: \(engine)"]
+        if let file = ProblemReport.write(facts: facts) { NSWorkspace.shared.activateFileViewerSelecting([file]) }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { [weak self] in
+            if let email = ProblemReport.email, NSWorkspace.shared.open(email) { return }
+            // No mail app to hand it to: the address goes on the clipboard instead.
+            NSPasteboard.general.clearContents()
+            NSPasteboard.general.setString(ProblemReport.address, forType: .string)
+            self?.controller.pill.show(.message("Email \(ProblemReport.address) (copied)"), autoHideAfter: 5)
+        }
     }
 
     private static func revealLog() {

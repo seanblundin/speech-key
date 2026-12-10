@@ -994,6 +994,11 @@ private struct SettingsPage: View {
                         if AppUpdates.available {
                             LinkRow("Check for updates…") { AppUpdates.checkNow() }
                         }
+                        VStack(alignment: .leading, spacing: 1) {
+                            LinkRow("Report a problem") { model.actions.reportProblem() }
+                            Text("We read every one. This starts an email to us and shows a short report to attach: what the app did lately, not what you said. Nothing leaves your Mac unless you send it.")
+                                .font(.system(size: 11)).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                        }
                         Divider()
                         // The speech models are CC-BY-4.0, which asks for this credit.
                         Text("Speech recognition by NVIDIA Parakeet TDT 0.6B (Moondream's Ultra fine-tune) and Parakeet CTC 110M, CC-BY-4.0, converted to Core ML by FluidInference. Runs on FluidAudio (Apache-2.0) and Silero VAD (MIT).")
@@ -1008,6 +1013,8 @@ private struct SettingsPage: View {
                 }
                 .padding(.horizontal, 14).padding(.vertical, 4)
             }
+            // Design renders can show the end of the page, which is below the fold.
+            .defaultScrollAnchor(model.previewEndOfSettings ? .bottom : .top)
             Divider()
             HStack {
                 Circle().fill(Color(nsColor: model.statusColor)).frame(width: 6, height: 6)
