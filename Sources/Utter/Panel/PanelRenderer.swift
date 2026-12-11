@@ -115,6 +115,27 @@ enum PanelRenderer {
         let settingsEnd = makeModel(page: .settings)
         settingsEnd.previewEndOfSettings = true
         shots.append(("panel-6b-settings-end", settingsEnd))
+        // Report a problem: empty, written with the report open, and after a send that failed.
+        let sampleReport = ProblemReport.text(log: """
+        09:12:04.118 launch, keys true, paste true, mic granted
+        09:12:05.402 engine ready
+        09:31:47.250 recording started (dictation)
+        09:31:52.871 recording finished (5.4s of audio, speech)
+        09:31:53.020 paste not taken by Notes; left on the clipboard
+        09:40:10.310 icon clicked, panel closed
+        09:40:10.402 panel open, under icon, at 915,280 on a 1470x956 screen, in front: Notes, Speech Key not active
+        """, facts: ["Hears the key: true, can paste: true, microphone: granted, speech model: ready"])
+        let reportEmpty = makeModel(page: .settings)
+        reportEmpty.report = .init(details: sampleReport)
+        shots.append(("panel-13-report-empty", reportEmpty))
+        let reportOpen = makeModel(page: .settings)
+        reportOpen.report = .init(message: "I held the key and talked in Notes, the pill said Pasted, but nothing showed up.",
+                                  email: "maya@example.com", looking: true, details: sampleReport)
+        shots.append(("panel-14-report-looking", reportOpen))
+        let reportFailed = makeModel(page: .settings)
+        reportFailed.report = .init(message: "I held the key and talked in Notes, the pill said Pasted, but nothing showed up.",
+                                    details: sampleReport, state: .failed)
+        shots.append(("panel-15-report-failed", reportFailed))
         shots.append(("panel-7-empty", makeModel(page: .history, empty: true)))
         // The Raw switch: one row hovered (switch offered), one flipped to its raw words; and a name
         // learned from its spelling.
@@ -207,11 +228,6 @@ enum PanelRenderer {
                                    to: "\(dir)/\(name)-\(suffix).png", appearance: appearance)
             }
         }
-        // "Report a problem", as text: the report this Mac would write, and the email it would start.
-        let log = (try? String(contentsOf: UtterLog.url, encoding: .utf8)) ?? ""
-        try? ProblemReport.text(log: log, facts: ["Hears the key: true, can paste: true, microphone: granted, speech model: ready"])
-            .write(toFile: "\(dir)/report.txt", atomically: true, encoding: .utf8)
-        try? (ProblemReport.email?.absoluteString ?? "no email").write(toFile: "\(dir)/report-email.txt", atomically: true, encoding: .utf8)
         print("rendered panel to \(dir)")
     }
 }

@@ -1,17 +1,17 @@
 import AppKit
 
-/// "Report a problem" in Settings: writes a short plain-text report, shows it in Finder, and
-/// opens an email to attach it to (Sean, 2026-12-10: "There definitely should be a bug report
-/// button somewhere").
+/// "Report a problem" in Settings: a short form in the panel (what went wrong, an email for a
+/// reply if they want one, and a report of what the app did lately), sent when they press Send
+/// (Sean, 2026-12-10: "There definitely should be a bug report button somewhere", and of a first
+/// version that started an email instead: "Send / report button def best option here").
 ///
-/// Nothing is sent by the app. The report is a file on the Mac; it only goes anywhere if the
-/// person attaches it and presses Send, and being plain text, they can read it first. It holds
-/// the end of the diagnostics log: what the app did and when, with the names of the apps and
-/// meeting folders involved. Lines that quote what was said (voice commands, glossary changes)
-/// are left out.
+/// This is the one time Speech Key sends anything a person wrote, so it is all in plain sight:
+/// nothing goes until Send is pressed, the form shows the report word for word before it goes,
+/// and the report can be left out. The report is the end of the diagnostics log: what the app
+/// did and when, with the names of the apps and meeting folders involved. Lines that quote what
+/// was said (voice commands, glossary changes) are left out.
 enum ProblemReport {
     static let address = "hello@seanblundin.com"
-    static let fileName = "Speech Key report.txt"
     /// How much of the log goes in: enough for the last day or so of ordinary use.
     static let linesKept = 400
 
@@ -62,31 +62,32 @@ enum ProblemReport {
         return Array(out.suffix(linesKept))
     }
 
-    /// Writes the report beside the log and returns where it is.
-    static func write(facts: [String]) -> URL? {
-        let log = (try? String(contentsOf: UtterLog.url, encoding: .utf8)) ?? ""
-        let url = UtterLog.url.deletingLastPathComponent().appendingPathComponent(fileName)
-        do { try text(log: log, facts: facts).write(to: url, atomically: true, encoding: .utf8) } catch { return nil }
-        return url
+    /// The report for this Mac, right now.
+    static func current(facts: [String]) -> String {
+        text(log: (try? String(contentsOf: UtterLog.url, encoding: .utf8)) ?? "", facts: facts)
     }
 
-    /// An email to us, started for them: what to write, and what to attach.
-    static var email: URL? {
-        let body = """
-        What went wrong, and what were you doing when it happened?
+    static let endpoint = URL(string: "https://speechkeyapp.com/api/report")!
 
+    /// What goes over the wire, and nothing else.
+    struct Payload: Codable, Equatable {
+        var message: String
+        var email: String
+        var version: String
+        var system: String
+        /// Empty when the person unticked it.
+        var report: String
+    }
 
-
-        ---
-        Please attach “\(fileName)”. Finder is showing it now. It is a short list of what the app did lately, without what you said, and you can read it before you send it.
-        Speech Key \(version), \(system)
-        """
-        var parts = URLComponents()
-        parts.scheme = "mailto"
-        parts.path = address
-        parts.queryItems = [URLQueryItem(name: "subject", value: "Speech Key \(shortVersion) problem"), URLQueryItem(name: "body", value: body)]
-        // Some mail clients read a bare "+" in a mailto as a space, so it is spelled out.
-        parts.percentEncodedQuery = parts.percentEncodedQuery?.replacingOccurrences(of: "+", with: "%2B")
-        return parts.url
+    /// Sends one report. True once the server has said it has it.
+    static func send(_ payload: Payload) async -> Bool {
+        var request = URLRequest(url: endpoint, timeoutInterval: 20)
+        request.httpMethod = "POST"
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        guard let body = try? JSONEncoder().encode(payload) else { return false }
+        request.httpBody = body
+        guard let (_, response) = try? await URLSession.shared.data(for: request),
+              let http = response as? HTTPURLResponse else { return false }
+        return (200..<300).contains(http.statusCode)
     }
 }

@@ -34,13 +34,25 @@ final class PanelModel: ObservableObject {
         var openMeetingsFolder: () -> Void = {}
         var openGlossary: () -> Void = {}
         var openLog: () -> Void = {}
-        var reportProblem: () -> Void = {}
         var showSetup: () -> Void = {}
         var setLaunchAtLogin: (Bool) -> Void = { _ in }
         var chooseGlossary: () -> Void = {}
         var chooseMeetingsFolder: () -> Void = {}
         var quit: () -> Void = {}
         var close: () -> Void = {}
+    }
+
+    struct ReportForm: Equatable {
+        enum State: Equatable { case writing, sending, failed }
+        var message = ""
+        var email = ""
+        var include = true
+        /// Showing the report word for word.
+        var looking = false
+        var details = ""
+        var state = State.writing
+
+        var canSend: Bool { state != .sending && !message.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
     }
 
     struct Problem: Identifiable {
@@ -76,6 +88,12 @@ final class PanelModel: ObservableObject {
     /// Writes one sentence about a voice from what they said (the on-device model).
     var describeVoice: ((String) async -> String?)?
     @Published var prompt: GlossaryPrompt?
+    /// The "Report a problem" form, while it is open. It outlives the panel closing, so a
+    /// half-written report is still there when the panel comes back.
+    @Published var report: ReportForm?
+    /// The report of what the app did lately, made when the form opens.
+    var makeReport: () -> String = { "" }
+    var sendReport: (ProblemReport.Payload) async -> Bool = { _ in false }
     @Published var toast: String?
     @Published var historySearch = ""
     @Published var glossarySearch = ""
@@ -213,6 +231,31 @@ final class PanelModel: ObservableObject {
         let work = DispatchWorkItem { [weak self] in self?.toast = nil }
         toastWork = work
         DispatchQueue.main.asyncAfter(deadline: .now() + 2.2, execute: work)
+    }
+
+    // MARK: - Report a problem
+
+    func openReport() {
+        if report == nil { report = ReportForm(details: makeReport()) }
+    }
+
+    func submitReport() {
+        guard let form = report, form.canSend else { return }
+        report?.state = .sending
+        let payload = ProblemReport.Payload(message: form.message.trimmingCharacters(in: .whitespacesAndNewlines),
+                                            email: form.email.trimmingCharacters(in: .whitespaces),
+                                            version: ProblemReport.version, system: ProblemReport.system,
+                                            report: form.include ? form.details : "")
+        Task { [weak self] in
+            let sent = await self?.sendReport(payload) ?? false
+            guard let self, self.report != nil else { return }
+            if sent {
+                self.report = nil
+                self.showToast("Sent. Thank you, we read every one.")
+            } else {
+                self.report?.state = .failed
+            }
+        }
     }
 
     // MARK: - Meetings

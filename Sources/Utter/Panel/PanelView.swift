@@ -34,6 +34,7 @@ struct PanelView: View {
             }
 
             if model.prompt != nil { GlossaryPromptView(model: model).transition(.opacity) }
+            if model.report != nil { ReportFormView(model: model).transition(.opacity) }
 
             if let toast = model.toast {
                 VStack {
@@ -58,6 +59,7 @@ struct PanelView: View {
         .animation(.easeOut(duration: 0.16), value: model.page)
         .animation(.easeOut(duration: 0.18), value: model.meetingStartedAt != nil)
         .animation(.easeOut(duration: 0.16), value: model.prompt != nil)
+        .animation(.easeOut(duration: 0.16), value: model.report != nil)
         .animation(.spring(response: 0.3, dampingFraction: 0.85), value: model.toast)
     }
 }
@@ -995,8 +997,8 @@ private struct SettingsPage: View {
                             LinkRow("Check for updates…") { AppUpdates.checkNow() }
                         }
                         VStack(alignment: .leading, spacing: 1) {
-                            LinkRow("Report a problem") { model.actions.reportProblem() }
-                            Text("We read every one. This starts an email to us and shows a short report to attach: what the app did lately, not what you said. Nothing leaves your Mac unless you send it.")
+                            LinkRow("Report a problem") { model.openReport() }
+                            Text("Something not working? Tell us. We read every one.")
                                 .font(.system(size: 11)).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                         }
                         Divider()
@@ -1192,6 +1194,88 @@ private struct GlossaryPromptView: View {
             }
         }
     }
+}
+
+// MARK: - Report a problem
+
+/// The form that slides up over the panel: what went wrong, an email for a reply if they want
+/// one, and the report of what the app did lately, which they can read here before it goes.
+private struct ReportFormView: View {
+    @ObservedObject var model: PanelModel
+    @FocusState private var writing: Bool
+
+    var body: some View {
+        ZStack(alignment: .bottom) {
+            Color.black.opacity(0.22).onTapGesture { if model.report?.state != .sending { model.report = nil } }
+            if let form = model.report {
+                VStack(alignment: .leading, spacing: 12) {
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text("Report a problem").font(.system(size: 15, weight: .semibold))
+                        Text("Tell us what went wrong. We read every one.").font(.system(size: 12)).foregroundStyle(.secondary)
+                    }
+                    ZStack(alignment: .topLeading) {
+                        TextEditor(text: Binding(get: { model.report?.message ?? "" }, set: { model.report?.message = $0 }))
+                            .font(.system(size: 13)).scrollContentBackground(.hidden)
+                            .focused($writing)
+                        if form.message.isEmpty {
+                            Text("What happened, and what were you doing?").font(.system(size: 13)).foregroundStyle(.tertiary)
+                                .padding(.leading, 5).allowsHitTesting(false)
+                        }
+                    }
+                    .padding(.horizontal, 6).padding(.vertical, 8)
+                    .frame(height: form.looking ? 84 : 128)
+                    .background(Self.field)
+                    TextField("Your email, if you’d like a reply", text: Binding(get: { model.report?.email ?? "" }, set: { model.report?.email = $0 }))
+                        .textFieldStyle(.plain).font(.system(size: 13))
+                        .padding(.horizontal, 11).frame(height: 32)
+                        .background(Self.field)
+                    VStack(alignment: .leading, spacing: 6) {
+                        HStack(alignment: .firstTextBaseline, spacing: 6) {
+                            Toggle("Include what Speech Key did lately", isOn: Binding(get: { model.report?.include ?? false }, set: { model.report?.include = $0 }))
+                                .toggleStyle(.checkbox).font(.system(size: 13))
+                            Spacer()
+                            Button(form.looking ? "Hide it" : "See it") { model.report?.looking.toggle() }
+                                .buttonStyle(.plain).font(.system(size: 12)).foregroundStyle(Color.accentColor)
+                        }
+                        Text("A list of what the app did and which apps were in front. It leaves out what you said.")
+                            .font(.system(size: 11)).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                        if form.looking {
+                            ScrollView {
+                                Text(form.details).font(.system(size: 10, design: .monospaced)).foregroundStyle(.secondary)
+                                    .textSelection(.enabled)
+                                    .frame(maxWidth: .infinity, alignment: .leading).padding(8)
+                            }
+                            .frame(height: 150)
+                            .background(Self.field)
+                            .opacity(form.include ? 1 : 0.4)
+                        }
+                    }
+                    if form.state == .failed {
+                        Text("That didn’t send. Check your connection and try again, or write to \(ProblemReport.address).")
+                            .font(.system(size: 11.5)).foregroundStyle(Color(nsColor: .systemRed)).fixedSize(horizontal: false, vertical: true)
+                    }
+                    HStack(spacing: 8) {
+                        Text("Nothing is sent until you press Send.").font(.system(size: 11)).foregroundStyle(.tertiary)
+                        Spacer()
+                        Button("Cancel") { model.report = nil }.disabled(form.state == .sending)
+                        Button(form.state == .sending ? "Sending…" : "Send") { model.submitReport() }
+                            .keyboardShortcut(.return, modifiers: .command)
+                            .buttonStyle(.borderedProminent)
+                            .disabled(!form.canSend)
+                    }
+                }
+                .padding(16)
+                .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Color(nsColor: .windowBackgroundColor)))
+                .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(Color.primary.opacity(0.08)))
+                .shadow(color: .black.opacity(0.25), radius: 18, y: 6)
+                .padding(10)
+                .transition(.move(edge: .bottom).combined(with: .opacity))
+                .onAppear { writing = true }
+            }
+        }
+    }
+
+    private static var field: some View { RoundedRectangle(cornerRadius: 8, style: .continuous).fill(Color.primary.opacity(0.06)) }
 }
 
 // MARK: - Small pieces

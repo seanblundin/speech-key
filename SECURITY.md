@@ -15,10 +15,15 @@ Only the latest version is supported.
 ## How Speech Key is built to be safe
 
 - **Everything stays on the Mac.** Speech is turned into text on the Neural Engine. Audio is never
-  saved or sent. There's no account, no server, no analytics and no open network port.
-- **It goes online for two things only:** downloading the speech models once, and checking
-  `speechkeyapp.com/appcast.xml` for updates (the version from the website; the App Store version
-  is updated by the App Store).
+  saved or sent. There's no account, no analytics and no open network port.
+- **On its own, it goes online for two things only:** downloading the speech models once, and
+  checking `speechkeyapp.com/appcast.xml` for updates (the version from the website; the App Store
+  version is updated by the App Store).
+- **It sends something of yours only when you press Send.** "Report a problem" in Settings sends
+  what you wrote, your email if you gave one, the app and macOS versions and, unless you untick
+  it, the recent part of the diagnostics log with lines that quote speech left out
+  (`Sources/Utter/ProblemReport.swift`). The form shows that part word for word first. Reports go
+  to `speechkeyapp.com/api/report` and are kept in private storage.
 - **Models are fingerprinted.** Every model file is checked against SHA-256 fingerprints built
   into the app (`Sources/SpeechEngine/ModelManifest.swift`) before it's used, so a model changed
   on its download site is refused, not loaded.
