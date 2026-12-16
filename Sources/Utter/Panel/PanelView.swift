@@ -160,6 +160,7 @@ private struct LiveMeetingBar: View {
                 }
                 Spacer(minLength: 0)
                 SmallButton(title: "Snapshot", symbol: "camera.viewfinder") { model.actions.snapshot() }
+                    .help("Save what has been said so far. From anywhere: ⌃ + 🌐")
                 SmallButton(title: "End", symbol: "stop.fill") { model.actions.endMeeting() }
             }
             .padding(.leading, 12).padding(.trailing, 6)
@@ -539,10 +540,9 @@ private struct MeetingsPage: View {
                 if model.meetingStartedAt == nil {
                     WideButton(symbol: "record.circle", title: "Start meeting", tint: Color(nsColor: .systemRed),
                                keys: ["⌃", "⌥", Keys.globe]) { model.actions.startMeeting() }
-                } else {
-                    WideButton(symbol: "camera.viewfinder", title: "Snapshot", tint: .secondary,
-                               keys: ["⌃", Keys.globe]) { model.actions.snapshot() }
                 }
+                // While a meeting records, Snapshot and End are in the red bar just above; a second
+                // Snapshot here was one too many (Sean, 2026-12-16).
                 WideButton(symbol: "folder", title: "Meetings folder", tint: .secondary, keys: []) { model.actions.openMeetingsFolder() }
             }
             .padding(.horizontal, 12).padding(.bottom, 4)
