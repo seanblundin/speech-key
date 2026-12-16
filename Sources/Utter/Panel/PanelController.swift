@@ -3,7 +3,12 @@ import SwiftUI
 
 /// Shows the panel hanging under the menu-bar icon, the way the system's own menu-bar panels do
 /// (Control Center, Wi-Fi): no arrow, and the icon lit while it is open. Clicking anywhere else
-/// closes it. The view is built once and kept, so opening is instant.
+/// closes it. The view is built once and kept, so opening is instant; the window around it is
+/// new every time. A window kept for days ends up stuck on one space: AppKit says it is open and
+/// has the keyboard, and the window server says it is not on screen (the log on Sean's Mac,
+/// 2026-12-13 to 15: 27 openings in a row that nobody could see; the pill had the same trouble
+/// and the same cure). A moment after opening, the window server is asked, and a panel that
+/// isn't on screen is rebuilt once more.
 ///
 /// A plain macOS menu under the icon was tried for a day (2026-12-09) and thrown out: a menu
 /// can't do double-click to edit, search or tabs (Sean: "this new UI is trash"). So the panel
@@ -26,6 +31,8 @@ final class PanelController: NSObject, NSWindowDelegate {
     /// Called after it closes, so focus can go back to the app that had it.
     var didClose: (() -> Void)?
     private var panel: HangingPanel!
+    /// The frosted background with the panel's view in it: built once, moved into each new window.
+    private var content: NSView!
     private weak var litButton: NSStatusBarButton?
     private var clickAway: Any?
     private var clickInApp: Any?
@@ -38,6 +45,7 @@ final class PanelController: NSObject, NSWindowDelegate {
     init(model: PanelModel) {
         self.model = model
         super.init()
+        content = makeContent()
         panel = makePanel()
         model.actions.close = { [weak self] in self?.close() }
     }
@@ -70,6 +78,7 @@ final class PanelController: NSObject, NSWindowDelegate {
         let x = min(max(icon.midX - size.width / 2, screen.frame.minX + 8), screen.frame.maxX - size.width - 8)
         let top = min(icon.minY, screen.frame.maxY) - 5
         let place = NSRect(x: x, y: max(top - size.height, screen.frame.minY + 8), width: size.width, height: size.height)
+        replacePanel()
         // It drops into place: a short fade and a few points of travel.
         panel.setFrame(place.offsetBy(dx: 0, dy: 6), display: true)
         panel.alphaValue = 0
@@ -127,11 +136,13 @@ final class PanelController: NSObject, NSWindowDelegate {
         spaceChange = nil
         litButton?.highlight(false)
         litButton = nil
+        let closing = panel!
         NSAnimationContext.runAnimationGroup({ ctx in
             ctx.duration = 0.09
-            panel.animator().alphaValue = 0
+            closing.animator().alphaValue = 0
         }, completionHandler: { [weak self] in
-            MainActor.assumeIsolated { if let self, !self.shown { self.panel.orderOut(nil) } }
+            // Unless it has been opened again meanwhile (the same window only if it is still closed).
+            MainActor.assumeIsolated { if let self, !self.shown, self.panel === closing { closing.orderOut(nil) } }
         })
         // A fix left waiting on "Add to your glossary?" still counts; it just isn't added.
         if model.prompt != nil { model.answerPrompt(add: false) }
@@ -165,6 +176,25 @@ final class PanelController: NSObject, NSWindowDelegate {
         let onScreen = (info?[kCGWindowIsOnscreen as String] as? Bool) ?? false
         let layer = info?[kCGWindowLayer as String] as? Int ?? -1
         UtterLog.write("panel \(delay)s after opening: \(shown ? "open" : "closed"), on screen \(onScreen), layer \(layer), alpha \(panel.alphaValue), has keyboard \(panel.isKeyWindow), on this space \(panel.isOnActiveSpace), \(Self.scene())")
+        // Open as far as AppKit knows, but not on screen: one more new window, in the same place.
+        guard shown, !onScreen, delay < 0.5 else { return }
+        let frame = panel.frame
+        replacePanel()
+        panel.setFrame(frame, display: true)
+        panel.alphaValue = 1
+        panel.makeKeyAndOrderFront(nil)
+        panel.orderFrontRegardless()
+        UtterLog.write("panel wasn't on screen; rebuilt it")
+    }
+
+    /// Moves the panel's view into a new window and throws the old window away.
+    private func replacePanel() {
+        let old = panel
+        old?.delegate = nil            // or closing it would look like losing the keyboard
+        old?.orderOut(nil)
+        old?.contentView = nil
+        panel = makePanel()
+        old?.close()
     }
 
     private func makePanel() -> HangingPanel {
@@ -182,6 +212,13 @@ final class PanelController: NSObject, NSWindowDelegate {
         panel.animationBehavior = .none
         panel.delegate = self
         panel.onCancel = { [weak self] in self?.close("esc") }
+        content.frame = NSRect(origin: .zero, size: size)
+        panel.contentView = content
+        return panel
+    }
+
+    private func makeContent() -> NSView {
+        let size = PanelView.size
         // The material the system's own menu-bar panels use, with their rounded corners.
         let glass = NSVisualEffectView(frame: NSRect(origin: .zero, size: size))
         glass.material = .popover
@@ -197,8 +234,7 @@ final class PanelController: NSObject, NSWindowDelegate {
         edge.radius = Self.corner
         edge.autoresizingMask = [.width, .height]
         glass.addSubview(edge)
-        panel.contentView = glass
-        return panel
+        return glass
     }
 
     /// A stretchable rounded rectangle: the shape the frosted background is cut to.
