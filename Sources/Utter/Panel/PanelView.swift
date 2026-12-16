@@ -75,6 +75,10 @@ private struct TopBar: View {
                           selection: Binding(get: { model.page == .settings ? nil : model.page },
                                              set: { if let p = $0 { model.page = p } }),
                           height: 32)
+            // Always in reach, on every tab, for people who would rather click than learn the keys
+            // (a first outside user, 2026-12-16: "Why can't you have a record button on this little
+            // window?"). Once a meeting records, the red bar below takes over with Snapshot and End.
+            if model.meetingStartedAt == nil { RecordButton { model.actions.startMeeting() } }
             IconButton(symbol: model.page == .settings ? "gearshape.fill" : "gearshape", help: "Settings",
                        active: model.page == .settings, size: 32) {
                 model.page = model.page == .settings ? .history : .settings
@@ -85,6 +89,27 @@ private struct TopBar: View {
 }
 
 /// A wide pill of choices with a sliding selection: the tabs, and Paste · Copy · Save.
+/// The top bar's Record button: a red dot and the word.
+private struct RecordButton: View {
+    let action: () -> Void
+    @State private var hovering = false
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 6) {
+                Circle().fill(Color(nsColor: .systemRed)).frame(width: 9, height: 9)
+                Text("Record").font(.system(size: 12.5, weight: .medium))
+            }
+            .padding(.horizontal, 12).frame(height: 32)
+            .background(Capsule(style: .continuous).fill(Color(nsColor: .systemRed).opacity(hovering ? 0.2 : 0.11)))
+            .contentShape(Capsule())
+        }
+        .buttonStyle(.plain)
+        .help("Start recording a meeting. From anywhere: ⌃ ⌥ 🌐")
+        .onHover { hovering = $0 }
+    }
+}
+
 struct SegmentedPill<Value: Hashable>: View {
     let options: [(Value, String)]
     @Binding var selection: Value?
@@ -537,10 +562,7 @@ private struct MeetingsPage: View {
     var body: some View {
         VStack(spacing: 0) {
             HStack(spacing: 8) {
-                if model.meetingStartedAt == nil {
-                    WideButton(symbol: "record.circle", title: "Start meeting", tint: Color(nsColor: .systemRed),
-                               keys: ["⌃", "⌥", Keys.globe]) { model.actions.startMeeting() }
-                }
+                // Starting a meeting is the Record button in the top bar, on every tab.
                 // While a meeting records, Snapshot and End are in the red bar just above; a second
                 // Snapshot here was one too many (Sean, 2026-12-16).
                 WideButton(symbol: "folder", title: "Meetings folder", tint: .secondary, keys: []) { model.actions.openMeetingsFolder() }

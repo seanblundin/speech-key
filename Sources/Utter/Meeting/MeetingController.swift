@@ -58,8 +58,9 @@ final class MeetingController {
         Task {
             do {
                 try await s.start()
-                // Doubles as the reminder that everyone should know they're being recorded.
-                pill.show(.message("Recording · let everyone know"), autoHideAfter: 2.5)
+                // Doubles as the reminder that everyone should know they're being recorded, and says
+                // how to stop: a first-time user pressed the keys again without knowing that ends it.
+                pill.show(.message("Recording · let everyone know · ⌃⌥ 🌐 ends it"), autoHideAfter: 3.5)
             } catch {
                 // The mic works but call audio doesn't: keep going with the mic alone.
                 if Permissions.mic == .granted, error is SystemAudioTap.TapError {
@@ -97,6 +98,9 @@ final class MeetingController {
         }
     }
 
+    /// Shorter than this, a meeting was probably ended by accident.
+    static let accidentLength: TimeInterval = 20
+
     func end(reason: String? = nil) {
         guard let s = session, !busy else { return }
         busy = true
@@ -112,7 +116,13 @@ final class MeetingController {
             titler?.title(s.folder, force: true)
             let summary = (["That's a wrap"] + (n > 0 ? ["\(n) snapshots"] : []) + [MeetingTranscript.clock(result.length)])
                 .joined(separator: " · ")
-            pill.show(.done(reason ?? summary), autoHideAfter: 3)
+            if reason == nil, result.length < Self.accidentLength {
+                // A meeting this short is nearly always a second press by mistake. Say plainly that
+                // it stopped, and for longer, so nobody talks on thinking it is still recording.
+                pill.show(.message("Meeting stopped after \(Int(result.length)) s · ⌃⌥ 🌐 starts a new one"), autoHideAfter: 5)
+            } else {
+                pill.show(.done(reason ?? summary), autoHideAfter: 3)
+            }
             copyPath(s.folder.appendingPathComponent(MeetingNames.full(s.folder.lastPathComponent)))
             onChange?()
         }
