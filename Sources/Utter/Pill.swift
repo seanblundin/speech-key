@@ -56,7 +56,7 @@ struct PillView: View {
                     .background(
                         Capsule(style: .continuous)
                             .fill(Color(white: 0.06).opacity(0.92))
-                            .overlay(Capsule(style: .continuous).strokeBorder(Color.white.opacity(0.10), lineWidth: 0.5))
+                            .overlay(RainbowTrim(moving: moving))
                             .shadow(color: .black.opacity(0.35), radius: 10, y: 4)
                     )
                     .transition(.scale(scale: 0.85, anchor: .bottom).combined(with: .opacity))
@@ -129,6 +129,45 @@ struct PillView: View {
     }
 
     private var tint: Color { model.talkingToUtter ? PillModel.utterTint : .white }
+
+    /// The trim drifts while Speech Key is listening or working, and rests on a finished message.
+    private var moving: Bool {
+        switch model.mode {
+        case .listening, .handsFree, .working, .finishing: true
+        default: false
+        }
+    }
+}
+
+/// The pill's edge: a hairline of soft color with a faint glow, drifting slowly around the pill
+/// while it listens (Sean, 2026-12-16: "sexy subtle rainbow pill trim", "a rainbow sort of
+/// fluctuating thing when the pill is on your screen"). Subtle is the brief: one point of line,
+/// pastel, a turn every nine seconds. The same colors ring the app icon (scripts/make-icon.swift).
+struct RainbowTrim: View {
+    var moving: Bool
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    static let colors: [Color] = [
+        Color(red: 1.00, green: 0.45, blue: 0.47), Color(red: 1.00, green: 0.70, blue: 0.40),
+        Color(red: 0.98, green: 0.90, blue: 0.45), Color(red: 0.45, green: 0.92, blue: 0.62),
+        Color(red: 0.40, green: 0.80, blue: 1.00), Color(red: 0.58, green: 0.52, blue: 1.00),
+        Color(red: 0.95, green: 0.50, blue: 0.88), Color(red: 1.00, green: 0.45, blue: 0.47),
+    ]
+    static let period: TimeInterval = 9
+
+    var body: some View {
+        TimelineView(.animation(minimumInterval: 1.0 / 30, paused: !moving || reduceMotion)) { time in
+            let turn = moving && !reduceMotion
+                ? time.date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: Self.period) / Self.period * 360
+                : 200
+            let band = AngularGradient(colors: Self.colors, center: .center, angle: .degrees(turn))
+            ZStack {
+                Capsule(style: .continuous).strokeBorder(band, lineWidth: 2.5).blur(radius: 3.5).opacity(moving ? 0.5 : 0.3)
+                Capsule(style: .continuous).strokeBorder(band, lineWidth: 1).opacity(moving ? 0.9 : 0.6)
+            }
+        }
+        .allowsHitTesting(false)
+    }
 }
 
 private struct Sparkle: View {

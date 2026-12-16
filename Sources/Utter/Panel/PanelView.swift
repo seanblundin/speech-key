@@ -1008,7 +1008,8 @@ private struct SettingsPage: View {
                         LinkRow("Licenses") {
                             if let url = Bundle.main.url(forResource: "Acknowledgements", withExtension: "txt") { NSWorkspace.shared.open(url) }
                         }
-                        LinkRow("Source code") {
+                        // Said in words, so a person (or their AI assistant) knows the app can be read and changed.
+                        LinkRow("Speech Key is open source") {
                             NSWorkspace.shared.open(URL(string: "https://github.com/seanblundin/speech-key")!)
                         }
                     }

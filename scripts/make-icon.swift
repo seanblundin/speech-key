@@ -42,6 +42,37 @@ func draw(_ px: Int) -> Data {
                            endCenter: CGPoint(x: rect.midX, y: rect.midY), endRadius: rect.width * 0.5, options: [])
     ctx.restoreGState()
 
+    // A thin trim of soft color just inside the edge, the same colors as the pill's
+    // (RainbowTrim in Sources/Utter/Pill.swift). Drawn as narrow wedges around the center,
+    // cut to a ring that follows the shape.
+    let trim: [(CGFloat, CGFloat, CGFloat)] = [(1.00, 0.45, 0.47), (1.00, 0.70, 0.40), (0.98, 0.90, 0.45), (0.45, 0.92, 0.62),
+                                               (0.40, 0.80, 1.00), (0.58, 0.52, 1.00), (0.95, 0.50, 0.88), (1.00, 0.45, 0.47)]
+    let trimWidth = max(s * 0.016, 1)
+    ctx.saveGState()
+    ctx.addPath(shape)
+    ctx.clip()
+    ctx.addPath(shape)
+    ctx.setLineWidth(trimWidth * 2)       // half of it falls outside the shape and is cut off
+    ctx.replacePathWithStrokedPath()
+    ctx.clip()
+    let wedges = 720
+    let reach = s
+    for i in 0..<wedges {
+        let t = CGFloat(i) / CGFloat(wedges)
+        let place = t * CGFloat(trim.count - 1)
+        let k = min(Int(place), trim.count - 2), f = place - CGFloat(k)
+        let (r0, g0, b0) = trim[k], (r1, g1, b1) = trim[k + 1]
+        ctx.setFillColor(NSColor(red: r0 + (r1 - r0) * f, green: g0 + (g1 - g0) * f, blue: b0 + (b1 - b0) * f, alpha: 0.95).cgColor)
+        // Starts at the top left and runs clockwise, a hair of overlap so no seams show.
+        let a0 = CGFloat.pi * 0.75 - t * 2 * .pi, a1 = a0 - (2 * .pi / CGFloat(wedges)) * 1.6
+        ctx.move(to: CGPoint(x: rect.midX, y: rect.midY))
+        ctx.addLine(to: CGPoint(x: rect.midX + cos(a0) * reach, y: rect.midY + sin(a0) * reach))
+        ctx.addLine(to: CGPoint(x: rect.midX + cos(a1) * reach, y: rect.midY + sin(a1) * reach))
+        ctx.closePath()
+        ctx.fillPath()
+    }
+    ctx.restoreGState()
+
     // Waveform: tapered bars, tallest in the middle.
     let heights: [CGFloat] = [0.16, 0.30, 0.52, 0.38, 0.66, 0.44, 0.24]
     let barW = rect.width * 0.062
