@@ -1,6 +1,8 @@
-// Draws Utter's app icon (a dark squircle with a white voice waveform) into an .iconset.
+// Draws the app icon (a dark squircle with a white voice waveform and a trim of soft color)
+// into an .iconset.
 // Usage: swift scripts/make-icon.swift <output.iconset>
 import AppKit
+import SwiftUI
 
 let out = CommandLine.arguments.count > 1 ? CommandLine.arguments[1] : "AppIcon.iconset"
 try? FileManager.default.createDirectory(atPath: out, withIntermediateDirectories: true)
@@ -13,10 +15,14 @@ func draw(_ px: Int) -> Data {
     NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: rep)
     let ctx = NSGraphicsContext.current!.cgContext
 
-    // macOS icon grid: the shape sits inside ~80% of the canvas.
-    let inset = s * 0.1
+    // The shape is the one macOS 26 cuts every icon to: a square 824/1024 of the canvas with
+    // smooth corners (measured from what the system draws, December 2026). macOS 26 reshapes an
+    // old-style icon to this anyway, and with the older, squarer shape that cut took the trim
+    // off the corners. Drawn in this shape already, nothing is cut. On older systems the icon
+    // is a touch rounder than its neighbors.
+    let inset = s * 100 / 1024
     let rect = CGRect(x: inset, y: inset, width: s - 2 * inset, height: s - 2 * inset)
-    let shape = CGPath(roundedRect: rect, cornerWidth: rect.width * 0.225, cornerHeight: rect.width * 0.225, transform: nil)
+    let shape = RoundedRectangle(cornerRadius: rect.width * 0.26, style: .continuous).path(in: rect).cgPath
 
     ctx.saveGState()
     ctx.setShadow(offset: CGSize(width: 0, height: -s * 0.012), blur: s * 0.03, color: NSColor.black.withAlphaComponent(0.35).cgColor)
@@ -47,31 +53,51 @@ func draw(_ px: Int) -> Data {
     // cut to a ring that follows the shape.
     let trim: [(CGFloat, CGFloat, CGFloat)] = [(1.00, 0.45, 0.47), (1.00, 0.70, 0.40), (0.98, 0.90, 0.45), (0.45, 0.92, 0.62),
                                                (0.40, 0.80, 1.00), (0.58, 0.52, 1.00), (0.95, 0.50, 0.88), (1.00, 0.45, 0.47)]
-    let trimWidth = max(s * 0.016, 1)
-    ctx.saveGState()
-    ctx.addPath(shape)
-    ctx.clip()
-    ctx.addPath(shape)
-    ctx.setLineWidth(trimWidth * 2)       // half of it falls outside the shape and is cut off
-    ctx.replacePathWithStrokedPath()
-    ctx.clip()
-    let wedges = 720
-    let reach = s
-    for i in 0..<wedges {
-        let t = CGFloat(i) / CGFloat(wedges)
-        let place = t * CGFloat(trim.count - 1)
-        let k = min(Int(place), trim.count - 2), f = place - CGFloat(k)
-        let (r0, g0, b0) = trim[k], (r1, g1, b1) = trim[k + 1]
-        ctx.setFillColor(NSColor(red: r0 + (r1 - r0) * f, green: g0 + (g1 - g0) * f, blue: b0 + (b1 - b0) * f, alpha: 0.95).cgColor)
-        // Starts at the top left and runs clockwise, a hair of overlap so no seams show.
-        let a0 = CGFloat.pi * 0.75 - t * 2 * .pi, a1 = a0 - (2 * .pi / CGFloat(wedges)) * 1.6
-        ctx.move(to: CGPoint(x: rect.midX, y: rect.midY))
-        ctx.addLine(to: CGPoint(x: rect.midX + cos(a0) * reach, y: rect.midY + sin(a0) * reach))
-        ctx.addLine(to: CGPoint(x: rect.midX + cos(a1) * reach, y: rect.midY + sin(a1) * reach))
-        ctx.closePath()
-        ctx.fillPath()
+    //
+    // The Dock shows this icon at about 80 pixels, scaled down from the 128 pixel drawing, and
+    // macOS 26 reshapes old-style icons: it rounds the corners further and lays a pale glass
+    // edge over the outermost pixel or two. A trim of 1.6% of the canvas (the first version)
+    // came out near one washed-out pixel there and couldn't be seen. So the trim is wider in
+    // proportion on the small drawings, and a soft glow of the same colors falls inward from it.
+    let trimWidth = max(s * 0.021, min(s * 0.031, 4), 1)
+    func ring(width: CGFloat, alpha: CGFloat) {
+        ctx.saveGState()
+        ctx.addPath(shape)
+        ctx.clip()
+        ctx.addPath(shape)
+        ctx.setLineWidth(width * 2)       // half of it falls outside the shape and is cut off
+        ctx.replacePathWithStrokedPath()
+        ctx.clip()
+        // The wedges overlap a hair so no seams show. They are drawn solid into a layer and the
+        // layer is faded as one, or the overlaps would show as a pattern in the glow.
+        ctx.setAlpha(alpha)
+        ctx.beginTransparencyLayer(auxiliaryInfo: nil)
+        let wedges = 720
+        let reach = s
+        for i in 0..<wedges {
+            let t = CGFloat(i) / CGFloat(wedges)
+            let place = t * CGFloat(trim.count - 1)
+            let k = min(Int(place), trim.count - 2), f = place - CGFloat(k)
+            let (r0, g0, b0) = trim[k], (r1, g1, b1) = trim[k + 1]
+            ctx.setFillColor(NSColor(red: r0 + (r1 - r0) * f, green: g0 + (g1 - g0) * f, blue: b0 + (b1 - b0) * f, alpha: 1).cgColor)
+            // Starts at the top left and runs clockwise.
+            let a0 = CGFloat.pi * 0.75 - t * 2 * .pi, a1 = a0 - (2 * .pi / CGFloat(wedges)) * 1.6
+            ctx.move(to: CGPoint(x: rect.midX, y: rect.midY))
+            ctx.addLine(to: CGPoint(x: rect.midX + cos(a0) * reach, y: rect.midY + sin(a0) * reach))
+            ctx.addLine(to: CGPoint(x: rect.midX + cos(a1) * reach, y: rect.midY + sin(a1) * reach))
+            ctx.closePath()
+            ctx.fillPath()
+        }
+        ctx.endTransparencyLayer()
+        ctx.restoreGState()
     }
-    ctx.restoreGState()
+    // The glow: faint rings, each a little wider than the last, so the color fades inward.
+    let glowSteps = 12
+    for step in stride(from: glowSteps, through: 1, by: -1) {
+        let far = CGFloat(step) / CGFloat(glowSteps)
+        ring(width: trimWidth * (1 + 1.5 * far * far), alpha: 0.035)
+    }
+    ring(width: trimWidth, alpha: 0.97)
 
     // Waveform: tapered bars, tallest in the middle.
     let heights: [CGFloat] = [0.16, 0.30, 0.52, 0.38, 0.66, 0.44, 0.24]
