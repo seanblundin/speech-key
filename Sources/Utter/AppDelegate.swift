@@ -35,7 +35,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             guard let i = args.firstIndex(of: name), i + 1 < args.count else { return nil }
             return args[i + 1]
         }
-        let testing = args.contains { $0.hasPrefix("--simulate") || $0 == "--render-pill" || $0 == "--test-meeting" || $0 == "--test-voices" || $0 == "--test-hear" || $0 == "--test-line-voices" || $0 == "--replay-commands" || $0 == "--test-name-voices" || $0 == "--test-paste" || $0 == "--test-titles" || $0 == "--test-update-check" || $0 == "--give-codes" || $0 == "--verify-models" }
+        let testing = args.contains { $0.hasPrefix("--simulate") || $0 == "--render-pill" || $0 == "--test-meeting" || $0 == "--test-voices" || $0 == "--test-hear" || $0 == "--test-line-voices" || $0 == "--replay-commands" || $0 == "--test-name-voices" || $0 == "--test-paste" || $0 == "--test-titles" || $0 == "--test-update-check" || $0 == "--give-codes" || $0 == "--verify-models" || $0 == "--test-report" }
         if testing { controller.log.enabled = false }
         fnMonitor = FnKeyMonitor()
         setup = SetupWindowController()
@@ -131,6 +131,24 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         #if !APPSTORE
         if CommandLine.arguments.contains("--test-update-check") { AppUpdates.probe(); return }
         #endif
+        if CommandLine.arguments.contains("--test-report") {
+            // SpeechKey --test-report: fills in the Report a problem form and sends it the way the
+            // Send button does, to the real address, marked as a test. No window is shown.
+            let model = panel.model
+            model.openReport()
+            model.report?.message = "TEST sent by `SpeechKey --test-report`. Please ignore."
+            let lines = model.report?.details.split(separator: "\n").count ?? 0
+            model.submitReport()
+            Timer.scheduledTimer(withTimeInterval: 0.2, repeats: true) { _ in
+                MainActor.assumeIsolated {
+                    if model.report == nil { print("sent, with \(lines) lines of what the app did; the form closed and said: \(model.toast ?? "")") }
+                    else if model.report?.state == .failed { print("not sent: the form says it failed") }
+                    else { return }
+                    NSApp.terminate(nil)
+                }
+            }
+            return
+        }
         if let folder = arg("--verify-models") {
             // SpeechKey --verify-models <model folder>: the integrity check alone, for tests.
             let t0 = Date()
