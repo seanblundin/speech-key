@@ -59,7 +59,10 @@ func draw(_ px: Int) -> Data {
     // edge over the outermost pixel or two. A trim of 1.6% of the canvas (the first version)
     // came out near one washed-out pixel there and couldn't be seen. So the trim is wider in
     // proportion on the small drawings, and a soft glow of the same colors falls inward from it.
-    let trimWidth = max(s * 0.021, min(s * 0.031, 4), 1)
+    // Widened and made a little more vivid once more after Sean saw it in his Dock ("the trim
+    // might need a bit more visibility"); the drawing one step stronger than this one started
+    // to look like a gaming keyboard.
+    let trimWidth = max(s * 0.027, min(s * 0.043, 5.5), 1)
     func ring(width: CGFloat, alpha: CGFloat) {
         ctx.saveGState()
         ctx.addPath(shape)
@@ -79,7 +82,10 @@ func draw(_ px: Int) -> Data {
             let place = t * CGFloat(trim.count - 1)
             let k = min(Int(place), trim.count - 2), f = place - CGFloat(k)
             let (r0, g0, b0) = trim[k], (r1, g1, b1) = trim[k + 1]
-            ctx.setFillColor(NSColor(red: r0 + (r1 - r0) * f, green: g0 + (g1 - g0) * f, blue: b0 + (b1 - b0) * f, alpha: 1).cgColor)
+            let (mr, mg, mb) = (r0 + (r1 - r0) * f, g0 + (g1 - g0) * f, b0 + (b1 - b0) * f)
+            // A little more vivid than the pill's trim, which is lit from behind by the screen it sits on.
+            let lum = 0.3 * mr + 0.59 * mg + 0.11 * mb, vivid: CGFloat = 1.18
+            ctx.setFillColor(NSColor(red: min(max(lum + (mr - lum) * vivid, 0), 1), green: min(max(lum + (mg - lum) * vivid, 0), 1), blue: min(max(lum + (mb - lum) * vivid, 0), 1), alpha: 1).cgColor)
             // Starts at the top left and runs clockwise.
             let a0 = CGFloat.pi * 0.75 - t * 2 * .pi, a1 = a0 - (2 * .pi / CGFloat(wedges)) * 1.6
             ctx.move(to: CGPoint(x: rect.midX, y: rect.midY))
@@ -95,7 +101,7 @@ func draw(_ px: Int) -> Data {
     let glowSteps = 12
     for step in stride(from: glowSteps, through: 1, by: -1) {
         let far = CGFloat(step) / CGFloat(glowSteps)
-        ring(width: trimWidth * (1 + 1.5 * far * far), alpha: 0.035)
+        ring(width: trimWidth * (1 + 1.7 * far * far), alpha: 0.05)
     }
     ring(width: trimWidth, alpha: 0.97)
 
