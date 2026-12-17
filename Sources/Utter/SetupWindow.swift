@@ -14,6 +14,8 @@ final class SetupModel: ObservableObject {
     @Published var download: Double?
     /// The menu bar is too full to show Speech Key's icon.
     @Published var iconHidden = false
+    /// Whether Speech Key opens at login. Nil hides the choice (the app is running from the download).
+    @Published var launchAtLogin: Bool?
 
     var allDone: Bool { mic && keys && paste && globe && engine == .ready }
 
@@ -31,6 +33,7 @@ final class SetupModel: ObservableObject {
 
 struct SetupView: View {
     @ObservedObject var model: SetupModel
+    var setLaunchAtLogin: (Bool) -> Void = { _ in }
     var onDone: () -> Void
 
     var body: some View {
@@ -49,6 +52,7 @@ struct SetupView: View {
                 }
             }
 
+            VStack(alignment: .leading, spacing: 12) {
             VStack(spacing: 0) {
                 // First, so it's plain the download is already running while the rest is set up
                 // (Sean, 2026-11-26: it looked like the download only began after the other steps).
@@ -80,6 +84,17 @@ struct SetupView: View {
                          button: model.globe ? nil : "Open Settings") { Permissions.openKeyboardSettings() }
             }
             .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Color.primary.opacity(0.04)))
+                // On to begin with: a key you talk into has to be there after a restart
+                // (a first outside user lost the app at every restart, 2026-12-16).
+                if let on = model.launchAtLogin {
+                    Toggle(isOn: Binding(get: { on }, set: { setLaunchAtLogin($0) })) {
+                        (Text("Launch at login") + Text(", so Speech Key is there after a restart").foregroundStyle(.secondary))
+                            .font(.callout)
+                    }
+                    .toggleStyle(.checkbox)
+                    .padding(.leading, 12)
+                }
+            }
 
             HStack(alignment: .center) {
                 VStack(alignment: .leading, spacing: 4) {
@@ -154,18 +169,27 @@ final class SetupWindowController {
     var engineState: () -> DictationController.EngineState = { .loading }
     var download: () -> Double? = { nil }
     var iconHidden: () -> Bool = { false }
+    /// Whether the app opens at login; nil when that can't be offered.
+    var launchAtLogin: () -> Bool? = { nil }
+    var setLaunchAtLogin: (Bool) -> Void = { _ in }
     var onAllDone: (() -> Void)?
     /// Called when the window closes, so focus can go back to the app that had it.
     var onClose: (() -> Void)?
 
     func show() {
         model.refresh(engine: engineState(), download: download(), iconHidden: iconHidden())
+        model.launchAtLogin = launchAtLogin()
         if window == nil {
             let w = NSWindow(contentRect: .zero, styleMask: [.titled, .closable, .fullSizeContentView], backing: .buffered, defer: false)
             w.titlebarAppearsTransparent = true
             w.titleVisibility = .hidden
             w.isReleasedWhenClosed = false
-            w.contentView = NSHostingView(rootView: SetupView(model: model) { [weak self] in self?.close() })
+            let choose: (Bool) -> Void = { [weak self] on in
+                guard let self else { return }
+                self.setLaunchAtLogin(on)
+                self.model.launchAtLogin = self.launchAtLogin()   // what macOS says now, in case it refused
+            }
+            w.contentView = NSHostingView(rootView: SetupView(model: model, setLaunchAtLogin: choose) { [weak self] in self?.close() })
             w.center()
             window = w
         }

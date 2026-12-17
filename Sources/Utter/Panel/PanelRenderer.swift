@@ -219,9 +219,10 @@ enum PanelRenderer {
         // The first-run window: mid-download with nothing granted yet, and all done with a full menu bar.
         let fresh = SetupModel()
         fresh.download = 0.43
+        fresh.launchAtLogin = true
         let done = SetupModel()
         done.mic = true; done.micAsked = true; done.keys = true; done.paste = true; done.globe = true
-        done.engine = .ready; done.iconHidden = true
+        done.engine = .ready; done.iconHidden = true; done.launchAtLogin = false
         for (name, model) in [("setup-1-downloading", fresh), ("setup-2-done-icon-hidden", done)] {
             for (suffix, appearance) in [("light", NSAppearance.Name.aqua), ("dark", .darkAqua)] {
                 PillRenderer.write(SetupView(model: model) {}.background(Color(nsColor: .windowBackgroundColor)),

@@ -30,6 +30,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             try? GlossaryDocument(markdown: text).markdown.write(toFile: args[i + 2], atomically: true, encoding: .utf8)
             exit(0)
         }
+        // SpeechKey --test-install <app> <folder>: the move to Applications, tried in a scratch folder.
+        if let i = args.firstIndex(of: "--test-install"), i + 2 < args.count {
+            InstallLocation.runTest(app: args[i + 1], folder: args[i + 2])
+            exit(0)
+        }
+        // Opened straight from the download: offer to move to Applications before anything else,
+        // so permissions are granted to the copy that stays. Never in a test run.
+        let plainRun = !args.dropFirst().contains { $0.hasPrefix("--") }
+        if plainRun, InstallLocation.settleAtLaunch() { exit(0) }
         controller = DictationController()
         func arg(_ name: String) -> String? {
             guard let i = args.firstIndex(of: name), i + 1 < args.count else { return nil }
@@ -43,6 +52,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         setup.download = { [weak self] in self?.controller.downloadProgress }
         setup.iconHidden = { [weak self] in self?.menuBarIconHidden ?? false }
         setup.onClose = { [weak self] in self?.giveFocusBack() }
+        setup.launchAtLogin = { InstallLocation.isTemporary() ? nil : SMAppService.mainApp.status == .enabled }
+        setup.setLaunchAtLogin = { [weak self] on in self?.setLaunchAtLogin(on) }
         setup.onAllDone = { [weak self] in
             self?.controller.pill.show(.message("Ready · hold 🌐 and talk"), autoHideAfter: 2.5)
         }
@@ -398,6 +409,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if Permissions.mic == .notAsked { Permissions.requestMic { _ in } }
         startKeyMonitor()
         AppUpdates.start()
+        if plainRun { turnOnLaunchAtLoginOnce() }
 
         let firstLaunch = !UserDefaults.standard.bool(forKey: "setupShown")
         if firstLaunch || !Permissions.keys || !Permissions.globeKeyDoesNothing {
@@ -784,7 +796,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         case .loading: "loading"
         case .failed(let why): "failed (\(why))"
         }
-        return ["Hears the key: \(Permissions.keys), can paste: \(Permissions.paste), microphone: \(Permissions.mic), speech model: \(engine)"]
+        return ["Hears the key: \(Permissions.keys), can paste: \(Permissions.paste), microphone: \(Permissions.mic), speech model: \(engine)",
+                "Runs from: \(InstallLocation.described), launch at login: \(SMAppService.mainApp.status == .enabled)"]
     }
 
     private static func revealLog() {
@@ -797,7 +810,27 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
+    /// A dictation key has to be there after a restart, so launch at login starts out on. It is
+    /// turned on once, for new installs and for people who installed before this existed (it was
+    /// off then only because that was the default). After that the switch in Setup and Settings
+    /// is the user's, and this never touches it again. Not from the download: macOS would
+    /// remember a place that is gone after a restart.
+    @MainActor private func turnOnLaunchAtLoginOnce() {
+        guard !UserDefaults.standard.bool(forKey: Self.launchAtLoginSettled), !InstallLocation.isTemporary() else { return }
+        UserDefaults.standard.set(true, forKey: Self.launchAtLoginSettled)
+        guard SMAppService.mainApp.status != .enabled else { return }
+        do {
+            try SMAppService.mainApp.register()
+            UtterLog.write("launch at login turned on (the default)")
+        } catch {
+            UtterLog.write("couldn't turn on launch at login: \(error.localizedDescription)")
+        }
+        panel.model.launchAtLogin = SMAppService.mainApp.status == .enabled
+    }
+    private static let launchAtLoginSettled = "launchAtLoginSettled"
+
     @MainActor private func setLaunchAtLogin(_ on: Bool) {
+        UserDefaults.standard.set(true, forKey: Self.launchAtLoginSettled)
         do {
             if on { try SMAppService.mainApp.register() } else { try SMAppService.mainApp.unregister() }
         } catch {
