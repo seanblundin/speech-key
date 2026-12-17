@@ -239,6 +239,16 @@ final class PanelModel: ObservableObject {
         if report == nil { report = ReportForm(details: makeReport()) }
     }
 
+    /// What macOS wrote down about a crash since the last launch, until it is reported or the app quits.
+    @Published var crash: String?
+
+    /// The form, already saying what happened, with the crash details first in what gets sent.
+    func openCrashReport() {
+        guard let crash else { openReport(); return }
+        report = ReportForm(message: "Speech Key quit unexpectedly.", details: crash + "\n\n" + makeReport())
+        self.crash = nil
+    }
+
     func submitReport() {
         guard let form = report, form.canSend else { return }
         report?.state = .sending

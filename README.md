@@ -76,6 +76,8 @@ SK="dist/Speech Key.app/Contents/MacOS/SpeechKey"
 "$SK" --simulate-keys "d0 s150Hello_there. u4000"    # fn presses (ms) through the real rules; s<ms> speaks with `say`
 "$SK" --test-paste                                   # the paste confirmation, without touching the keyboard
 "$SK" --test-install <app> <folder>                   # the move to Applications, tried in <folder>: what it decides, then the copy itself
+"$SK" --test-audio-guard                             # an exception from Apple's audio code comes back as an error, not a crash (no microphone used)
+"$SK" --test-crash-summary <file.ips>                # what a crash file would add to a problem report
 "$SK" --render-pill /tmp/pill                        # PNG of every pill state and panel page, light and dark
 "$SK" --cleanup-replay fragment,repeat               # rerun today's cleanup rules over your logged dictations and list every cut
 "$SK" --test-voices mic.wav --call call.wav          # treat recordings as a meeting's two streams (--call is optional): transcribe, name the voices, print the transcript

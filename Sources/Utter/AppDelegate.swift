@@ -1,5 +1,6 @@
 import AppKit
 import ServiceManagement
+import AVFoundation
 import SpeechEngine
 
 @MainActor
@@ -33,6 +34,28 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // SpeechKey --test-install <app> <folder>: the move to Applications, tried in a scratch folder.
         if let i = args.firstIndex(of: "--test-install"), i + 2 < args.count {
             InstallLocation.runTest(app: args[i + 1], folder: args[i + 2])
+            exit(0)
+        }
+        // SpeechKey --test-audio-guard: Apple's audio code raises an exception (a second tap on
+        // one node), and it must come back as an error instead of ending the app. No microphone
+        // is touched and nothing is played.
+        if args.contains("--test-audio-guard") {
+            let engine = AVAudioEngine()
+            let mixer = engine.mainMixerNode
+            let format = mixer.outputFormat(forBus: 0)
+            do {
+                try AudioRecorder.guarded { mixer.installTap(onBus: 0, bufferSize: 1024, format: format) { _, _ in } }
+                try AudioRecorder.guarded { mixer.installTap(onBus: 0, bufferSize: 1024, format: format) { _, _ in } }
+                print("NOT caught: the second tap raised nothing")
+            } catch {
+                print("caught, the app goes on: \(error.localizedDescription)")
+            }
+            print("a microphone is available right now: \(AudioRecorder.hasMicrophone)")
+            exit(0)
+        }
+        // SpeechKey --test-crash-summary <file.ips>: what would go into the report for that crash file.
+        if let i = args.firstIndex(of: "--test-crash-summary"), i + 1 < args.count {
+            print(CrashReports.summary(of: URL(fileURLWithPath: args[i + 1])) ?? "couldn't read that crash file")
             exit(0)
         }
         // Opened straight from the download: offer to move to Applications before anything else,
@@ -410,6 +433,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         startKeyMonitor()
         AppUpdates.start()
         if plainRun { turnOnLaunchAtLoginOnce() }
+        // Quit unexpectedly since the last launch? Offer, once, to send what macOS wrote down.
+        if plainRun, let crash = CrashReports.sinceLastLaunch() {
+            UtterLog.write("found a crash report from since the last launch; offering to send it")
+            panel.model.crash = crash
+            DispatchQueue.main.asyncAfter(deadline: .now() + 3) { [weak self] in
+                self?.controller.pill.show(.message("Speech Key quit unexpectedly last time · click its icon to report it"), autoHideAfter: 6)
+            }
+        }
 
         let firstLaunch = !UserDefaults.standard.bool(forKey: "setupShown")
         if firstLaunch || !Permissions.keys || !Permissions.globeKeyDoesNothing {
@@ -729,6 +760,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         m.isReady = controller.engineState == .ready && Permissions.keys
         var problems: [PanelModel.Problem] = []
+        if m.crash != nil {
+            problems.append(.init(id: "crash", text: "Speech Key quit unexpectedly last time. Sending what happened helps fix it.", button: "Report") { [weak self] in
+                self?.panel.model.openCrashReport()
+                self?.refreshPanel()
+            })
+        }
         if !Permissions.keys {
             problems.append(.init(id: "ax", text: "Speech Key needs \(Permissions.keysPaneName) to hear fn.", button: "Open Settings") {
                 Permissions.openKeysSettings()

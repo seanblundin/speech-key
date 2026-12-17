@@ -28,6 +28,9 @@ let package = Package(
         ),
         // Pure key-chord rules for the fn key, testable without a keyboard.
         .target(name: "Hotkeys"),
+        // A few lines of Objective-C: catches the exceptions Apple's audio code raises, which
+        // Swift can't, so a microphone that has gone away can't end the app.
+        .target(name: "ObjCGuard"),
         .target(
             name: "SpeechEngine",
             dependencies: [
@@ -38,7 +41,7 @@ let package = Package(
         ),
         .executableTarget(
             name: "Utter",
-            dependencies: ["SpeechEngine", "Hotkeys"]
+            dependencies: ["SpeechEngine", "Hotkeys", "ObjCGuard"]
                 + (appStore ? [] : [.product(name: "Sparkle", package: "Sparkle")]),
             swiftSettings: [.swiftLanguageMode(.v5)] + (appStore ? [.define("APPSTORE")] : []),
             // Sparkle.framework sits in Contents/Frameworks of the app bundle.

@@ -1,4 +1,5 @@
 import AVFoundation
+import ObjCGuard
 import CoreAudio
 
 /// Records the microphone as 16 kHz mono Float32, the format the engine wants.
@@ -99,6 +100,7 @@ final class AudioRecorder: @unchecked Sendable {
     /// AVAudioEngine also sets up the speakers and took 1–2 s on Sean's Mac (2026-10-21), long
     /// enough that a short press recorded nothing. AVAudioEngine stays as the fallback.
     private func open() throws {
+        guard Self.hasMicrophone else { throw RecorderError.noInput }
         do {
             try openQueue()
         } catch {
@@ -159,11 +161,13 @@ final class AudioRecorder: @unchecked Sendable {
                                  &id, UInt32(MemoryLayout<AudioDeviceID>.size))
         }
         let format = input.outputFormat(forBus: 0)
-        guard format.sampleRate > 0, format.channelCount > 0 else { throw RecorderError.noInput }
+        try Self.requireMicrophone(input, format)
         let conv = AVAudioConverter(from: format, to: target)
         lock.withLock { converter = conv }
-        input.installTap(onBus: 0, bufferSize: 1024, format: format) { [weak self] buffer, _ in
-            self?.process(buffer)
+        try Self.guarded {
+            input.installTap(onBus: 0, bufferSize: 1024, format: format) { [weak self] buffer, _ in
+                self?.process(buffer)
+            }
         }
         engine.prepare()
         do {
@@ -229,13 +233,34 @@ final class AudioRecorder: @unchecked Sendable {
         if let levelSink { DispatchQueue.main.async { levelSink(level) } }
     }
 
+    /// Throws unless there is a microphone to tap. The hardware side is checked as well as the
+    /// side we read from: with no microphone connected (a Mac mini whose headset is off, say)
+    /// the side we read from can still describe a sound format, and putting a tap on it raised
+    /// an exception that ended the app (an outside user's crash report, 2026-12-17).
+    static func requireMicrophone(_ input: AVAudioInputNode, _ format: AVAudioFormat) throws {
+        let hardware = input.inputFormat(forBus: 0)
+        guard format.sampleRate > 0, format.channelCount > 0, hardware.sampleRate > 0, hardware.channelCount > 0 else {
+            throw RecorderError.noInput
+        }
+    }
+
+    /// Runs audio set-up that Apple's code may answer with an Objective-C exception, and throws
+    /// instead of letting the exception end the app.
+    static func guarded(_ work: () -> Void) throws {
+        var error: NSError?
+        if !SKCatching(work, &error) { throw RecorderError.refused(error?.localizedDescription ?? "unknown") }
+    }
+
     enum RecorderError: LocalizedError {
         case noInput
         case queue(OSStatus)
+        /// Apple's audio code raised an exception.
+        case refused(String)
         var errorDescription: String? {
             switch self {
             case .noInput: return "No microphone input is available."
             case .queue(let status): return "The audio queue failed (\(status))."
+            case .refused(let why): return "The microphone refused to start (\(why))."
             }
         }
     }
@@ -248,6 +273,18 @@ final class AudioRecorder: @unchecked Sendable {
         var size = UInt32(MemoryLayout<Unmanaged<CFString>?>.size)
         guard AudioObjectGetPropertyData(device, &address, 0, nil, &size, &uid) == noErr else { return nil }
         return uid?.takeRetainedValue()
+    }
+
+    /// Whether macOS has any microphone to offer right now. A Mac mini or a Mac Studio has none
+    /// of its own, so this is false whenever its headset or camera isn't connected.
+    static var hasMicrophone: Bool {
+        var address = AudioObjectPropertyAddress(mSelector: kAudioHardwarePropertyDefaultInputDevice,
+                                                 mScope: kAudioObjectPropertyScopeGlobal,
+                                                 mElement: kAudioObjectPropertyElementMain)
+        var device = AudioDeviceID(kAudioObjectUnknown)
+        var size = UInt32(MemoryLayout<AudioDeviceID>.size)
+        let status = AudioObjectGetPropertyData(AudioObjectID(kAudioObjectSystemObject), &address, 0, nil, &size, &device)
+        return status == noErr && device != AudioDeviceID(kAudioObjectUnknown)
     }
 
     /// The Mac's own microphone, if it has one.

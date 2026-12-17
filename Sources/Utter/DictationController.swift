@@ -191,7 +191,10 @@ final class DictationController: FnKeyMonitorDelegate {
             guard self.session === s else { return }
             self.session = nil
             continuation.finish()
-            self.pill.show(.message("The mic won't start. Is another app using it?"), autoHideAfter: 3)
+            // No microphone at all is its own case: a Mac with none of its own, headset not connected.
+            let none = !AudioRecorder.hasMicrophone || { if case AudioRecorder.RecorderError.noInput = error { return true } else { return false } }()
+            self.pill.show(.message(none ? "No microphone found · connect one and try again" : "The mic won't start. Is another app using it?"),
+                           autoHideAfter: none ? 4 : 3)
         })
 
         if handsFree {

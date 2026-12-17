@@ -57,9 +57,11 @@ final class MeetingMic {
         }
         let format = input.outputFormat(forBus: 0)
         formatDescription = "\(format.sampleRate) Hz, \(format.channelCount) ch, voice processing \(input.isVoiceProcessingEnabled)"
-        guard format.sampleRate > 0, format.channelCount > 0 else { throw AudioRecorder.RecorderError.noInput }
+        try AudioRecorder.requireMicrophone(input, format)
         converter = AVAudioConverter(from: format, to: target)
-        input.installTap(onBus: 0, bufferSize: 2048, format: format) { [weak self] buffer, _ in self?.process(buffer) }
+        try AudioRecorder.guarded {
+            input.installTap(onBus: 0, bufferSize: 2048, format: format) { [weak self] buffer, _ in self?.process(buffer) }
+        }
         engine.prepare()
         do { try engine.start() } catch { input.removeTap(onBus: 0); throw error }
     }
