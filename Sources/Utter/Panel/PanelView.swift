@@ -958,6 +958,9 @@ private struct SettingsPage: View {
     @ObservedObject var model: PanelModel
     @AppStorage(AfterDictation.key) private var afterDictation = AfterDictation.paste.rawValue
     @State private var advancedShortcuts = false
+    @AppStorage(BoardController.shownKey) private var boardShown = false
+    @AppStorage(BoardController.verticalKey) private var boardVertical = false
+    @AppStorage(BoardController.hintsKey) private var boardHints = true
 
     private var afterHint: String {
         switch AfterDictation(rawValue: afterDictation) ?? .paste {
@@ -985,6 +988,19 @@ private struct SettingsPage: View {
                                       selection: Binding(get: { afterDictation }, set: { if let v = $0 { afterDictation = v } }))
                         Text(afterHint).font(.system(size: 11.5)).foregroundStyle(.secondary)
                             .fixedSize(horizontal: false, vertical: true)
+                    }
+
+                    SettingsSection(title: Text("Button board")) {
+                        Toggle("Show the button board", isOn: $boardShown)
+                            .toggleStyle(.switch).controlSize(.small).font(.system(size: 13))
+                        Text("A strip of keys that does what the shortcuts do, floating in front of everything. Hold the mic key and talk; tap it twice to keep listening. Drag it anywhere.")
+                            .font(.system(size: 11)).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                        if boardShown {
+                            Toggle("Down the side instead of along the bottom", isOn: $boardVertical)
+                                .toggleStyle(.switch).controlSize(.small).font(.system(size: 13))
+                            Toggle("Show the shortcut under each key", isOn: $boardHints)
+                                .toggleStyle(.switch).controlSize(.small).font(.system(size: 13))
+                        }
                     }
 
                     SettingsSection(title: Text("General")) {
