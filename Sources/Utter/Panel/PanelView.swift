@@ -1121,6 +1121,7 @@ private struct ShortcutRow: View {
     init(_ title: String, hint: String?, keys: [String], utter: Bool = false) {
         self.title = title; self.hint = hint; self.keys = keys; self.utter = utter
     }
+    @State private var hovering = false
     var body: some View {
         HStack(spacing: 6) {
             if utter { Image(systemName: "sparkle").font(.system(size: 9, weight: .semibold)).foregroundStyle(PillModel.utterTint) }
@@ -1128,6 +1129,55 @@ private struct ShortcutRow: View {
             Spacer()
             if let hint { Text(hint).font(.system(size: 11)).foregroundStyle(.tertiary) }
             Keys(keys)
+        }
+        .contentShape(Rectangle())
+        .onHover { hovering = $0 }
+        // The keys in words, on rollover. An outside user: "I don't really know what all those
+        // characters are" (2026-12-17). Drawn here, not as a system tooltip: the panel shows
+        // while another app is the active one, and macOS holds tooltips back then.
+        .overlay(alignment: .topTrailing) {
+            if hovering || ShortcutWords.preview == title {
+                Text(ShortcutWords.sentence(keys: keys, hint: hint))
+                    .font(.system(size: 11.5, weight: .medium))
+                    .foregroundStyle(.primary)
+                    .padding(.horizontal, 8).padding(.vertical, 4)
+                    .background(RoundedRectangle(cornerRadius: 6, style: .continuous).fill(.regularMaterial))
+                    .overlay(RoundedRectangle(cornerRadius: 6, style: .continuous).strokeBorder(Color.primary.opacity(0.12), lineWidth: 0.5))
+                    .shadow(color: .black.opacity(0.18), radius: 5, y: 2)
+                    .fixedSize()
+                    .offset(y: -27)
+                    .transition(.opacity)
+                    .allowsHitTesting(false)
+            }
+        }
+        .animation(.easeOut(duration: 0.12), value: hovering)
+        .zIndex(hovering ? 1 : 0)
+    }
+}
+
+/// A shortcut's keys said in words: "Press Control + Option + Globe (fn)".
+enum ShortcutWords {
+    /// For off-screen renders: the title of the row whose rollover is drawn.
+    static var preview: String?
+
+    static func name(_ key: String) -> String {
+        switch key {
+        case "⌃": return "Control"
+        case "⌥": return "Option"
+        case "⇧": return "Shift"
+        case "⌘": return "Command"
+        case Keys.globe: return "Globe (fn)"
+        case "esc": return "Esc"
+        default: return key
+        }
+    }
+
+    static func sentence(keys: [String], hint: String?) -> String {
+        let named = keys.map(name).joined(separator: " + ")
+        switch hint {
+        case "hold": return "Hold \(named) while you talk"
+        case "tap twice": return "Tap \(named) twice"
+        default: return "Press \(named)"
         }
     }
 }

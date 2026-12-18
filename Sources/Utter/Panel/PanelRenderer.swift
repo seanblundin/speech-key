@@ -216,6 +216,14 @@ enum PanelRenderer {
                                    to: "\(dir)/\(name)-\(suffix).png", appearance: appearance)
             }
         }
+        // Settings with the pointer over a shortcut: its keys said in words.
+        ShortcutWords.preview = "Start or end a meeting"
+        for (suffix, appearance) in [("light", NSAppearance.Name.aqua), ("dark", .darkAqua)] {
+            let model = makeModel(page: .settings)
+            PillRenderer.write(PanelView(model: model, history: model.history, solidBackground: true),
+                               to: "\(dir)/panel-6c-settings-shortcut-words-\(suffix).png", appearance: appearance)
+        }
+        ShortcutWords.preview = nil
         // The first-run window: mid-download with nothing granted yet, and all done with a full menu bar.
         let fresh = SetupModel()
         fresh.download = 0.43
