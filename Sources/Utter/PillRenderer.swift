@@ -41,7 +41,47 @@ enum PillRenderer {
         setupModel.engine = .ready
         write(SetupView(model: setupModel, onDone: {}).background(Color(nsColor: .windowBackgroundColor)), to: "\(dir)/7-setup.png")
 
+        renderBoard(to: dir)
         print("rendered pill states to \(dir)")
+    }
+
+    /// The button board in each of its states, light and dark, and once vertical.
+    static func renderBoard(to dir: String) {
+        let now = Date()
+        func state(_ mode: PillModel.Mode, agent: Bool = false, meeting: Bool = false, since: TimeInterval = 0) -> (PillModel, BoardModel) {
+            let pill = PillModel()
+            pill.mode = mode
+            pill.talkingToUtter = agent
+            pill.startedAt = now.addingTimeInterval(-since)
+            if mode == .listening || mode == .handsFree { pill.levels = [0.05, 0.12, 0.30, 0.55, 0.72, 0.95, 0.70, 0.50, 0.33, 0.15, 0.06] }
+            let board = BoardModel(pill: pill)
+            if meeting { board.meetingStartedAt = now.addingTimeInterval(-754) }
+            return (pill, board)
+        }
+        let states: [(String, (PillModel, BoardModel))] = [
+            ("1-ready", state(.hidden)),
+            ("2-holding", state(.listening, since: 4)),
+            ("3-latched", state(.handsFree, since: 63)),
+            ("4-pasted", state(.done("Pasted"))),
+            ("5-agent", state(.listening, agent: true, since: 2)),
+            ("6-meeting", state(.hidden, meeting: true)),
+            ("7-meeting-and-dictating", state(.handsFree, meeting: true, since: 7)),
+            ("8-cancelled", state(.message(PillWords.cancelled))),
+        ]
+        for (name, (pill, board)) in states {
+            for vertical in [false, true] where !vertical || name == "3-latched" {
+                board.vertical = vertical
+                for (bgName, bg, scheme) in [("light", Color(white: 0.92), ColorScheme.light), ("dark", Color(red: 0.12, green: 0.13, blue: 0.16), .dark)] {
+                    let view = ZStack { bg; BoardView(model: board, pill: pill).padding(28) }
+                        .environment(\.colorScheme, scheme)
+                    let renderer = ImageRenderer(content: view)
+                    renderer.scale = 2
+                    guard let image = renderer.nsImage, let tiff = image.tiffRepresentation,
+                          let png = NSBitmapImageRep(data: tiff)?.representation(using: .png, properties: [:]) else { continue }
+                    try? png.write(to: URL(fileURLWithPath: "\(dir)/board-\(name)\(vertical ? "-vertical" : "")-\(bgName).png"))
+                }
+            }
+        }
     }
 
     /// Draws a real (AppKit-backed) view hierarchy offscreen, so buttons and fields render too.

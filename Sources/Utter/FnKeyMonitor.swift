@@ -87,6 +87,29 @@ final class FnKeyMonitor {
     /// Forget any in-progress press (after the app finishes or cancels on its own).
     func reset() { machine.reset() }
 
+    // MARK: - The button board
+
+    /// A key on the button board went down, as fn with these modifiers would have.
+    func boardDown(modifiers: FnChordMachine.Modifiers) {
+        dispatch(machine.fnDown(modifiers: modifiers, at: ProcessInfo.processInfo.systemUptime))
+    }
+
+    /// Modifiers joined the board's press (the agent key's double tap stands in for ⇧⌃⌥ fn).
+    func boardModifiers(_ modifiers: FnChordMachine.Modifiers) {
+        dispatch(machine.modifiersChanged(modifiers))
+    }
+
+    /// The board's key came up: fn up.
+    func boardUp() {
+        dispatch(machine.fnUp(at: ProcessInfo.processInfo.systemUptime))
+    }
+
+    /// The board's ■ key: Esc.
+    func boardEscape() {
+        guard !machine.escape().isEmpty else { return }
+        delegate?.escapePressed()
+    }
+
     private func handle(type: CGEventType, event: CGEvent) -> Unmanaged<CGEvent>? {
         let pass = Unmanaged.passUnretained(event)
         switch type {

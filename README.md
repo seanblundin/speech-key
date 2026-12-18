@@ -22,6 +22,7 @@ Download the signed app at **[speechkeyapp.com](https://speechkeyapp.com)**. The
   - **History:** every dictation, newest first. Click to copy, double-click to fix a word and teach the glossary. When the cleanup changed anything, **View Raw** flips a row to the words exactly as heard (what was cut is tinted) and a click copies those instead.
   - **Meetings:** past meetings with titles and one-line summaries written on the Mac.
   - **Glossary:** an editable table of names Speech Key should spell your way.
+- **The button board** (Settings › Button board): a thin strip of keys that does what the chords do, floating in front of everything, for when you would rather click. Hold the mic key and let go; tap it twice to keep listening and once more to finish. The sparkle key is the agent, ● starts and ends a meeting, the viewfinder takes a snapshot, ■ is Esc, and a small switch is Paste · Copy · Save. Drag it anywhere, along the bottom of a window or down its side. The keys go through the same rules as 🌐, so the two never disagree.
 - **Say a name and spell it in the same sentence** ("Sara S-A-R-A-H", or "my friend Sara is coming, S-A-R-A-H") and Speech Key writes it that way from then on. The pill says "Learned Sarah"; History has the undo.
 - Don't want it pasted? Settings › "After you release 🌐" switches to **Copy** or **Save**.
 

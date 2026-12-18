@@ -2,6 +2,7 @@ import AppKit
 import ServiceManagement
 import AVFoundation
 import SpeechEngine
+import Hotkeys
 
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate {
@@ -14,6 +15,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var glossaryStore: GlossaryStore!
     private var commands: CommandRunner!
     private var panel: PanelController!
+    private var board: BoardController!
+    /// What the board's mic and agent keys send to the chord machine.
+    private var boardChords = BoardChords()
     private var titler: MeetingTitler?
     private var accessibilityPoll: Timer?
     /// The app that was in front before Speech Key's panel or setup window took focus.
@@ -84,7 +88,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         meeting = MeetingController(pill: controller.pill,
                                     engine: { [weak self] in await self?.controller.sharedEngine() },
                                     glossary: { [weak self] in self?.controller.currentGlossary() ?? .empty })
-        meeting.onChange = { [weak self] in self?.refreshIcon() }
+        meeting.onChange = { [weak self] in
+            self?.refreshIcon()
+            self?.board?.model.meetingStartedAt = self?.meeting.startedAt
+        }
         fnMonitor.onSnapshot = { [weak self] in self?.meeting.snapshot() }
         fnMonitor.onToggleMeeting = { [weak self] in self?.meeting.toggle() }
 
@@ -122,7 +129,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         titler.onUpdate = { [weak self] in self?.panel?.model.refreshMeetings() }
         panel.willOpen = { [weak self] in self?.rememberAppInFront(); self?.refreshPanel() }
         panel.didClose = { [weak self] in self?.giveFocusBack() }
-        if !testing { NSApp.mainMenu = makeMainMenu(); watchAppInFront() }
+        // The button board: keys that press and release the way the fn chords do, through the
+        // same `FnChordMachine`, for people who would rather click (Stephen's design, 2026-12-17).
+        board = BoardController(pill: controller.pill.model)
+        board.model.actions = BoardModel.Actions(
+            keyDown: { [weak self] key in
+                guard let self else { return }
+                self.fnMonitor.boardDown(modifiers: self.boardChords.down(key, at: ProcessInfo.processInfo.systemUptime))
+            },
+            keyUp: { [weak self] in
+                guard let self else { return }
+                if let extra = self.boardChords.up(at: ProcessInfo.processInfo.systemUptime) { self.fnMonitor.boardModifiers(extra) }
+                self.fnMonitor.boardUp()
+            },
+            toggleMeeting: { [weak self] in self?.meeting.toggle() },
+            snapshot: { [weak self] in self?.meeting.snapshot() },
+            stop: { [weak self] in self?.fnMonitor.boardEscape() })
+        if !testing { NSApp.mainMenu = makeMainMenu(); watchAppInFront(); board.apply() }
         // Remote control, so Claude can take a snapshot or end a meeting on Sean's behalf:
         //   com.seanblundin.utter.meeting.snapshot / .end, and com.seanblundin.utter.panel.toggle
         // There is no remote "start": any app can post these, and starting turns on the mic.
