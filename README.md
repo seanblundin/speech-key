@@ -51,7 +51,7 @@ Dictations are logged as text to `~/Library/Application Support/SpeechKey/` so t
 
 **Is the cleanup working?** `SpeechKey --cleanup-report 7` prints the last 7 days: what was cut, by kind, with the words around each cut, plus the signs it got something wrong (raw text copied instead of the cleaned text, fixes made by hand). It is plain text, written to be read by you or pasted to an AI.
 
-**Trying another speech model.** `defaults write ~/Library/Preferences/com.seanblundin.utter.plist keepAudio -int 200` keeps the sound of your last 200 dictations on your Mac (lossless, about 1 MB a minute, never more than 300 MB). `engine-bench --history --model v3` then transcribes them again with another model and lists every word that came out differently, so a new model is judged on your own speech.
+**Trying another speech model.** `defaults write ~/Library/Preferences/com.seanblundin.utter.plist keepAudio -int 200` keeps the sound of your last 200 dictations on your Mac (lossless, about 1 MB a minute, never more than 300 MB). `engine-bench --history --model v3` then transcribes them again with another model and lists every word that came out differently, so a new model is judged on your own speech. `engine-bench --seams --json out.json` replays them through the dictation path twice, with and without the second hearing across each pause cut, so a change to how cuts are mended can be read side by side.
 
 On a MacBook Air M2: about 0.3 s to transcribe a 6-second clip, and 0.35–0.85 s from letting go to pasted at the end of a one-minute dictation.
 

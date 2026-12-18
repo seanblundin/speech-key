@@ -53,16 +53,6 @@ final class DictationController: FnKeyMonitorDelegate {
     private(set) var lastRaw: String?
     private(set) var lastFinal: String?
 
-    /// Long dictations are cut at pauses and transcribed while Sean is still talking,
-    /// so releasing fn only leaves the last few seconds to process.
-    private static let chunking: PauseChunker.Config = {
-        var c = PauseChunker.Config()
-        c.minChunk = 10
-        c.maxChunk = 25      // FluidAudio windows longer chunks itself; forced cuts are the riskiest
-        c.minPause = 0.5
-        return c
-    }()
-
     private final class Session {
         let kind: FnChordMachine.Recording
         var handsFree: Bool
@@ -70,8 +60,11 @@ final class DictationController: FnKeyMonitorDelegate {
         var chunker: PauseChunker?
         var feed: AsyncStream<[Float]>.Continuation?
         var feedTask: Task<Void, Never>?
-        var parts: [Task<String, Never>] = []
+        /// The text so far, chunk by chunk, with each cut mended (see `StitchedDictation`).
+        var stitched: StitchedDictation?
         var cancelled = false
+        /// Esc ended it after real speech: transcribe it and keep it in History, paste nothing.
+        var kept = false
         /// Speech evidence, so a recording with nothing said ends quietly instead of "Didn't catch that".
         var loudBuffers = 0
         var vadHeardSpeech = false
@@ -150,7 +143,18 @@ final class DictationController: FnKeyMonitorDelegate {
     func startRecording(_ kind: FnChordMachine.Recording) { begin(kind) }
     func cancelRecording() { cancel(showMessage: false) }
     func finishRecording() { finish() }
-    func escapePressed() { cancel(showMessage: true) }
+    /// Esc means "don't paste this". Speech Key hears Esc whichever app it was meant for, so a
+    /// stray one during a long recording used to throw minutes of speech away for good (2026-12-18:
+    /// almost six minutes). Now a recording with real speech in it is still transcribed and kept in
+    /// History; only a short one, or one with nothing said, is scrapped as before.
+    func escapePressed() {
+        guard let s = session, s.kind == .dictation, s.heardSpeech,
+              Date().timeIntervalSince(s.began) >= Self.keepCancelledAfter else { cancel(showMessage: true); return }
+        s.kept = true
+        UtterLog.write("recording cancelled (Esc); kept in History, nothing pasted")
+        finish()
+    }
+    static let keepCancelledAfter: TimeInterval = 5
 
     func keepRecordingHandsFree() {
         guard let s = session else { return }
@@ -211,14 +215,25 @@ final class DictationController: FnKeyMonitorDelegate {
     }
 
     /// Feeds live audio to the pause chunker and starts transcribing each finished chunk.
+    /// Long dictations are cut at pauses and transcribed while Sean is still talking, so releasing
+    /// fn only leaves the last few seconds to process.
     private func consume(_ stream: AsyncStream<[Float]>, into s: Session) async {
-        s.chunker = try? await PauseChunker.make(config: Self.chunking)
+        s.chunker = try? await PauseChunker.make(config: .dictation)
+        // Commands get no name boosting: "when you hear Teegh, write Tighe" must keep both words.
+        let vocabulary = s.kind == .dictation ? glossary.boostTerms : []
+        let stitched = StitchedDictation { [weak self] samples in
+            let nothing = StitchedDictation.Hearing(text: "", words: nil)
+            guard let engine = await self?.readyEngine() else { return nothing }
+            return (try? await engine.heard(samples: samples, vocabulary: vocabulary, priority: .interactive)) ?? nothing
+        }
+        s.stitched = stitched
         for await samples in stream {
             guard let chunker = s.chunker, !s.cancelled else { continue }
+            await stitched.append(samples)
             guard let closed = try? await chunker.append(samples) else { continue }
             for chunk in closed {
                 if chunk.hasSpeech { s.vadHeardSpeech = true }
-                s.parts.append(transcribe(chunk.samples, for: s))
+                await stitched.close(chunk.samples)
             }
         }
     }
@@ -247,26 +262,32 @@ final class DictationController: FnKeyMonitorDelegate {
         working = true
         // Hands-free keeps its own pill while it finishes (dot greyed, timer stopped), so ending it
         // doesn't look like a new recording starting.
-        let busy: PillModel.Mode = s.handsFree ? .finishing(Date().timeIntervalSince(pill.model.startedAt)) : .working
-        pill.show(engine == nil ? .message("One sec, still waking up…") : busy)
+        let busy: PillModel.Mode = s.kept ? .message("Cancelled · kept in History") : s.handsFree ? .finishing(Date().timeIntervalSince(pill.model.startedAt)) : .working
+        pill.show(engine == nil && !s.kept ? .message("One sec, still waking up…") : busy, autoHideAfter: s.kept ? 2.6 : nil)
         let started = Date()
 
         Task { [weak self] in
             guard let self else { return }
             await s.feedTask?.value
-            var parts = s.parts
-            if let chunker = s.chunker {
+            var raw = ""
+            if let chunker = s.chunker, let stitched = s.stitched {
                 if let tail = await chunker.flush(), tail.samples.count >= SpeechEngine.minimumSamples {
                     if tail.hasSpeech { s.vadHeardSpeech = true }
-                    parts.append(self.transcribe(tail.samples, for: s))
+                    await stitched.close(tail.samples)
+                }
+                if self.engine == nil, !s.kept { self.pill.show(busy) }
+                let result = await stitched.finish()
+                raw = result.text
+                if result.cuts > 0 {
+                    UtterLog.write("cut \(result.cuts) time\(result.cuts == 1 ? "" : "s") at pauses, \(result.mended) mended, \(result.hearings) hearings\(result.repeats > 0 ? " (\(result.repeats) repeated)" : "")")
                 }
             } else {
-                parts = [self.transcribe(all, for: s)]   // VAD unavailable: do the whole recording at once
+                // VAD unavailable: do the whole recording at once.
+                let whole = self.transcribe(all, for: s)
+                if self.engine == nil, !s.kept { self.pill.show(busy) }
+                raw = await whole.value
             }
-            if self.engine == nil { self.pill.show(busy) }
-            var texts: [String] = []
-            for p in parts { texts.append(await p.value) }
-            await self.deliver(raw: ChunkJoiner.join(texts), session: s, samples: all,
+            await self.deliver(raw: raw, session: s, samples: all,
                          audioSeconds: audioSeconds, waitSeconds: Date().timeIntervalSince(started))
         }
     }
@@ -326,6 +347,12 @@ final class DictationController: FnKeyMonitorDelegate {
         if log.enabled, s.app != "simulation" {
             AudioKeep.save(samples, time: entry.time, sampleRate: Double(SpeechEngine.sampleRate))
             VoicePrint.hear(samples)
+        }
+        if s.kept {
+            // Cancelled with Esc: nothing is pasted or copied, the words are only kept.
+            entry.delivery = "cancelled"
+            record(entry)
+            return
         }
         let label = { (verb: String) in Self.doneLabel(verb: verb, fixed: changes.map(\.to), learned: learned, after: after) }
         if s.app == "simulation" || dryRun {
@@ -399,7 +426,6 @@ final class DictationController: FnKeyMonitorDelegate {
         recorder.end()
         UtterLog.write(showMessage ? "recording cancelled (Esc)" : "recording dropped (a tap or another chord)")
         s.feed?.finish()
-        s.parts.forEach { $0.cancel() }
         if showMessage { pill.show(.message(PillWords.cancelled), autoHideAfter: 1.1) } else { pill.hide() }
     }
 

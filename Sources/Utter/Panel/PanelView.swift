@@ -292,7 +292,7 @@ private struct DictationRow: View {
             HStack(spacing: 4) {
                 Text(PanelFormat.clockTime(item.time))
                 if let app = item.app { Text("·"); Text(app) }
-                if let d = item.delivery { Text("·"); Text(d == "copy" ? "Copied only" : "Saved") }
+                if let d = item.delivery { Text("·"); Text(d == "copy" ? "Copied only" : d == "cancelled" ? "Cancelled, not pasted" : "Saved") }
                 Spacer()
                 if editing {
                     Text("↩ save   esc cancel").foregroundStyle(.secondary)

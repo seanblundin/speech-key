@@ -54,7 +54,13 @@ public actor SpeechEngine {
         let samples: [Float]
         let vocabulary: [Glossary.Term]
         let priority: Priority
-        let continuation: CheckedContinuation<[Segment], Error>
+        let continuation: CheckedContinuation<Heard, Error>
+    }
+    /// What one job gives back: the text, and its word pieces with their times.
+    private struct Heard: Sendable {
+        let text: String
+        let timings: [TokenTiming]
+        let duration: Double
     }
     private var queue: [Job] = []
     private var nextID: UInt64 = 0
@@ -127,7 +133,20 @@ public actor SpeechEngine {
     /// Transcribe one chunk, favoring `vocabulary` terms and the misspellings listed as their aliases.
     public func transcribe(samples: [Float], vocabulary: [Glossary.Term], priority: Priority = .interactive) async throws -> [Segment] {
         guard samples.count >= Self.minimumSamples else { return [] }
-        return try await withCheckedThrowingContinuation { continuation in
+        let heard = try await enqueue(samples: samples, vocabulary: vocabulary, priority: priority)
+        return Self.segments(text: heard.text, timings: heard.timings, duration: heard.duration)
+    }
+
+    /// Transcribe one chunk and give its words with when each was said (seconds from the start of
+    /// `samples`). The words are nil when they can't be lined up with their times.
+    public func heard(samples: [Float], vocabulary: [Glossary.Term] = [], priority: Priority = .interactive) async throws -> StitchedDictation.Hearing {
+        guard samples.count >= Self.minimumSamples else { return .init(text: "", words: []) }
+        let heard = try await enqueue(samples: samples, vocabulary: vocabulary, priority: priority)
+        return .init(text: heard.text.trimmingCharacters(in: .whitespacesAndNewlines), words: Self.words(text: heard.text, timings: heard.timings))
+    }
+
+    private func enqueue(samples: [Float], vocabulary: [Glossary.Term], priority: Priority) async throws -> Heard {
+        try await withCheckedThrowingContinuation { continuation in
             nextID += 1
             queue.append(Job(id: nextID, samples: samples, vocabulary: vocabulary, priority: priority, continuation: continuation))
             if !running { Task { await self.drain() } }
@@ -168,7 +187,7 @@ public actor SpeechEngine {
         return best
     }
 
-    private func run(_ job: Job) async throws -> [Segment] {
+    private func run(_ job: Job) async throws -> Heard {
         // A fresh decoder state per chunk: chunks are independent and streams never share state.
         var state = TdtDecoderState.make(decoderLayers: await asr.decoderLayerCount)
         let result = try await asr.transcribe(job.samples, decoderState: &state)
@@ -179,7 +198,27 @@ public actor SpeechEngine {
            let rescored = await session.rescore(text: text, tokenTimings: timings, audioSamples: job.samples) {
             text = Self.applyNameFixes(rescored.replacements, to: text)
         }
-        return Self.segments(text: text, timings: timings, duration: Double(job.samples.count) / Double(Self.sampleRate))
+        return Heard(text: text, timings: timings, duration: Double(job.samples.count) / Double(Self.sampleRate))
+    }
+
+    // MARK: - Words
+
+    /// The words of `text` with their times. A token that opens a word starts with a space, so
+    /// tokens group into words; when that grouping matches the text word for word (it doesn't after
+    /// a name fix that changed how many words there are), each word gets its tokens' times.
+    static func words(text: String, timings: [TokenTiming]) -> [SeamRepair.Word]? {
+        let written = text.split(separator: " ").map(String.init)
+        guard !written.isEmpty else { return [] }
+        var spans: [(start: TimeInterval, end: TimeInterval)] = []
+        for (i, t) in timings.enumerated() {
+            if i == 0 || t.token.hasPrefix(" ") {
+                spans.append((t.startTime, t.endTime))
+            } else {
+                spans[spans.count - 1].end = t.endTime
+            }
+        }
+        guard spans.count == written.count else { return nil }
+        return zip(written, spans).map { SeamRepair.Word($0, start: $1.start, end: $1.end) }
     }
 
     private func boostingSession(for vocabulary: [Glossary.Term]) async throws -> VocabularyBoostingSession? {

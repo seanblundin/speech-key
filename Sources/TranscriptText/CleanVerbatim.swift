@@ -296,12 +296,27 @@ public enum CleanVerbatim {
 
 /// Joins the text of consecutive audio chunks, repairing what the cut did to the seam.
 public enum ChunkJoiner {
-    public static func join(_ parts: [String]) -> String {
+    /// The words of one chunk, and whether the cut before it has already been mended.
+    public struct Piece: Sendable, Equatable {
+        public var text: String
+        /// True when the speech model heard across the cut before this chunk and both sides were
+        /// set from that (see `SeamRepair`): nothing is left to guess, the texts just follow on.
+        public var mended: Bool
+        public init(text: String, mended: Bool = false) {
+            self.text = text
+            self.mended = mended
+        }
+    }
+
+    public static func join(_ parts: [String]) -> String { join(parts.map { Piece(text: $0) }) }
+
+    public static func join(_ pieces: [Piece]) -> String {
         var out = ""
-        for raw in parts {
-            var next = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        for piece in pieces {
+            var next = piece.text.trimmingCharacters(in: .whitespacesAndNewlines)
             guard !next.isEmpty else { continue }
             guard !out.isEmpty else { out = next; continue }
+            if piece.mended { out += " " + next; continue }
             // A word cut in half shows up at the end of one chunk and the start of the next.
             if let last = lastWord(out), let first = firstWord(next), last == first {
                 next = String(next.drop(while: { $0 != " " })).trimmingCharacters(in: .whitespaces)

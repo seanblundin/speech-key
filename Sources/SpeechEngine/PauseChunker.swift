@@ -31,6 +31,16 @@ public actor PauseChunker {
         /// VAD probability above which a hop counts as speech.
         public var speechThreshold: Float = 0.5
         public init() {}
+
+        /// Dictation: long dictations are cut at pauses and transcribed while the speaker is
+        /// still talking, so releasing the key only leaves the last few seconds to process.
+        public static let dictation: Config = {
+            var c = Config()
+            c.minChunk = 10
+            c.maxChunk = 25      // FluidAudio windows longer chunks itself; forced cuts are the riskiest
+            c.minPause = 0.5
+            return c
+        }()
     }
 
     private let vad: VadManager

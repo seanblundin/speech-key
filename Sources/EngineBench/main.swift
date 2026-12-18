@@ -5,6 +5,11 @@ import SpeechEngine
 // engine-bench: runs the real engine pipeline on audio files and reports speed and glossary hits.
 //
 // Usage: engine-bench [--model ultra|v3|v2] [--no-boost] [--glossary glossary.md] [--clips clips.json] [--json out.json] file.wav...
+//        engine-bench --seams [--glossary …] [--limit N] [--json out.json] [file…]
+//          Where a dictation is cut at a pause: each kept recording (or each file given) is cut the
+//          way the app cuts it and transcribed twice, the old way (each chunk alone) and with each
+//          cut heard a second time across it and mended (`SeamRepair`). Both texts go to the JSON
+//          file so they can be compared; nothing is played.
 //        engine-bench --history [--model …] [--glossary …] [--limit N]
 //          Scores a model on your own speech: every recording Speech Key kept (the `keepAudio` setting)
 //          is transcribed again and compared with what the app wrote that day.
@@ -31,6 +36,7 @@ let jsonPath = take("--json")
 let concurrent = flag("--concurrent")
 let stressRounds = take("--stress").flatMap(Int.init)
 let history = flag("--history")
+let seams = flag("--seams")
 let historyLimit = take("--limit").flatMap(Int.init) ?? .max
 let files = args
 
@@ -57,6 +63,75 @@ if boost { print("boosting \(vocab.count) terms: " + vocab.map(\.canonical).join
 let converter = AudioConverter()
 struct Row: Encodable { let file: String; let seconds: Double; let audioSeconds: Double; let raw: String; let final: String; let hits: Int; let terms: Int; let missed: [String] }
 var rows: [Row] = []
+
+if seams {
+    let dir = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent("SpeechKey")
+    let given = files.map { URL(fileURLWithPath: $0) }
+    let audio = given.isEmpty
+        ? Array(((try? FileManager.default.contentsOfDirectory(at: dir.appendingPathComponent("audio"), includingPropertiesForKeys: nil)) ?? [])
+            .filter { $0.pathExtension == "m4a" }.sorted { $0.lastPathComponent > $1.lastPathComponent }.prefix(historyLimit))
+        : given
+    struct SeamRow: Encodable { let file: String; let seconds: Double; let chunks: [Double]; let old: String; let new: String; let cuts: Int; let mended: Int; let oldWait: Double; let newWait: Double }
+    var out: [SeamRow] = []
+    var cutCount = 0, mendedCount = 0, oldHearings = 0, newHearings = 0, repeats = 0
+    let hear: StitchedDictation.Hear = { samples in
+        (try? await engine.heard(samples: samples, vocabulary: vocab)) ?? .init(text: "", words: nil)
+    }
+    for file in audio {
+        guard let samples = try? converter.resampleAudioFile(file), samples.count <= 300 * 16_000 else { continue }
+        // Cut it the way the app does, fed in tenth-of-a-second steps as the mic would, and let
+        // each hearing finish before more audio comes, as it would while someone is talking.
+        let chunker = try await PauseChunker.make(config: .dictation)
+        let stitched = StitchedDictation(hear: hear)
+        var chunks: [[Float]] = []
+        var i = 0
+        while i < samples.count {
+            let step = Array(samples[i..<min(i + 1600, samples.count)])
+            await stitched.append(step)
+            for c in try await chunker.append(step) {
+                chunks.append(c.samples)
+                await stitched.close(c.samples)
+            }
+            await stitched.settle()
+            i += 1600
+        }
+        // The key is released: what the paste waits for starts here.
+        let released = Date()
+        if let last = await chunker.flush(), last.samples.count >= SpeechEngine.minimumSamples {
+            chunks.append(last.samples)
+            await stitched.close(last.samples)
+        }
+        let result = await stitched.finish()
+        let newWait = Date().timeIntervalSince(released)
+        guard chunks.count > 1 else { continue }
+        // The old way: each chunk by itself. Only the last one is waited for.
+        var alone: [String] = []
+        var oldWait = 0.0
+        for (k, c) in chunks.enumerated() {
+            let t = Date()
+            alone.append(await hear(c).text)
+            if k == chunks.count - 1 { oldWait = Date().timeIntervalSince(t) }
+        }
+        let old = ChunkJoiner.join(alone)
+        cutCount += result.cuts; mendedCount += result.mended; oldHearings += chunks.count; newHearings += result.hearings; repeats += result.repeats
+        out.append(SeamRow(file: file.deletingPathExtension().lastPathComponent, seconds: Double(samples.count) / 16_000,
+                           chunks: chunks.map { Double($0.count) / 16_000 }, old: old, new: result.text,
+                           cuts: result.cuts, mended: result.mended, oldWait: oldWait, newWait: newWait))
+        if !given.isEmpty {
+            print("\nOLD:   \(old)\nNEW:   \(result.text)\n\(result.cuts) cuts, \(result.mended) mended, \(result.hearings) hearings instead of \(chunks.count)")
+        }
+    }
+    if let jsonPath {
+        let enc = JSONEncoder(); enc.outputFormatting = [.prettyPrinted, .withoutEscapingSlashes]
+        try enc.encode(out).write(to: URL(fileURLWithPath: jsonPath))
+    }
+    let n = Double(max(out.count, 1))
+    print("\nSEAMS: \(out.count) recordings with a cut, \(cutCount) cuts, \(mendedCount) mended, \(out.filter { $0.old != $0.new }.count) recordings read differently.")
+    print("Hearings: \(oldHearings) the old way, \(newHearings) now, \(repeats) of them because a cut couldn't be mended.")
+    print(String(format: "Wait after the key is released: %.0f ms the old way, %.0f ms now (mean), worst now %.0f ms.",
+                 out.map(\.oldWait).reduce(0, +) / n * 1000, out.map(\.newWait).reduce(0, +) / n * 1000, (out.map(\.newWait).max() ?? 0) * 1000))
+    exit(0)
+}
 
 if history {
     // The app's own log and kept recordings. A recording's name is its dictation's time.
